@@ -1,7 +1,7 @@
 # AGENTS.md
 
 > 面向在本仓库工作的 AI 编码代理。取代旧 `CLAUDE.md`。
-> 最后核对：2026-11-21 · v1.3.57。细节见 `README.md` / `HANDOVER.md` / `AI.md`。
+> 最后核对：2026-11-25 · v1.3.59。细节见 `README.md` / `HANDOVER.md` / `AI.md`。
 > **注意：从 1.3.36 起热更新分发不了插件功能**（`plugins/` 和 `dsh-video-storyboard` 不在
 > 热更新 zip 里），改了 `plugins/` 必须覆盖整个程序目录，见 `HANDOVER.md` §0.2。
 
@@ -62,6 +62,8 @@ Bangumi / AniList / LLM ←→ server/* ←→ feature service ←→ UI
 QQ 音乐 ←→ /api/music/* ←→ server/music-qq.ts ←→ core/music-links.ts ←→ features/music ←→ UI
 本地番剧库 ←→ /api/local/* ←→ server/local-library.ts ←→ core/local-library.ts
           ←→ src/features/local-library/* ←→ 设置「本地」页 / 卡片播放键 / 选集播放器
+张数计数器(外部程序) ←→ /api/frame-stats/* ←→ server/frame-stats.ts ←→ core/frame-stats.ts
+          ←→ src/features/frame-stats/* ←→ 设置「工具」页 / 详情面板编辑区 / 侧栏「张数」
 ```
 
 - dev：`vite.config.ts` 的插件挂 `createApiHandler`，数据目录 = 仓库根。
@@ -69,6 +71,12 @@ QQ 音乐 ←→ /api/music/* ←→ server/music-qq.ts ←→ core/music-links.
   `文档/AnimeDiary`（回退 `userData/AnimeDiary`）。
 - 只走相对 `/api/*`；不要前端直接读文件，也不要写两套实现。
 - `xlsx` 只在服务端用；前端用 `import * as XLSX from 'xlsx'`（已配 optimizeDeps）。
+- 张数检测**只写 `frame-stats.json`**（DATA_DIR）：配置（计数器 exe / 记录 JSON / 报告目录）+
+  每部番的检测记录（key 与音乐/本地库共用 `animeKeyFor`）。**记录不进 Excel**；
+  Excel 的「张数」列（G 列，`frameCount`）只存一个净张/秒，写回仍走详情面板的保存链路。
+  计数器是外部程序（[ZSJC](https://github.com/Re02VClife/ZSJC)），自动发现只猜常见路径 +
+  `ZSJC_EXE` 环境变量；对接协议（其它检测器只要写 `cel_counter_records.json` 或
+  `reports/*.json` 就能接）写在 `server/frame-stats.ts` 顶部。
 - 音乐绑定**不进 Excel**：`music-links.json`（`模板::标题` → 曲目）与 `music_cache.json`
   （歌单缓存 6h）都在 DATA_DIR；key 刻意不用 `entry.id`（=`excel-行号`，插行会串台）。
   VIP 曲子靠 `music-login.json`（y.qq.com 的登录 Cookie）：优先「一键登录」——
@@ -102,6 +110,9 @@ QQ 音乐 ←→ /api/music/* ←→ server/music-qq.ts ←→ core/music-links.
   写工具必须标 `effect: 'write'`，且只能回调 `host.saveAnime`（即 `handleSaveAnime`），
   不得另开 Excel 写入路径；音乐绑定 `app_music_bind` 是侧车数据的例外，走 `host.bindMusic`
   写 `music-links.json`。给 AI 的操作手册在 `docs/AI-OPERATIONS.md`，新增工具要同步更新。
+- **张数不是评分维度**：`frameCount`（Excel G 列）只用于排序/展示与「制作」的旁证，
+  不进总评、不进雷达图、不套 `rankByDimension`。它在 Sidebar / AnimeGrid / Context 里按
+  **伪维度**（key 固定 `frameCount`）单独分支，和 `bgm` / `watchDate` 同一套处理。
 
 ## 坑与验证
 

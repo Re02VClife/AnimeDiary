@@ -22,6 +22,8 @@ import UpdatePanel from './UpdatePanel';
 import PosterFixModal from './PosterFixModal';
 import LocalLibrarySettings from '../features/local-library/LocalLibrarySettings';
 import IconLibrarySettings from './IconLibrarySettings';
+import FrameStatsModal from '../features/frame-stats/FrameStatsModal';
+import { launchFrameCounter } from '../features/frame-stats/frame-stats-service';
 import {
   QUICK_ACTIONS,
   MAX_QUICK_ACTIONS,
@@ -76,6 +78,19 @@ const SettingsModal: React.FC<SettingsModalProps> = ({ open, onClose, onOpenBang
   const [editingColors, setEditingColors] = useState<Partial<ThemeColors>>({});
   /** 批量补全海报（搜索后人工确认，不自动写入） */
   const [posterFixOpen, setPosterFixOpen] = useState(false);
+  /** 张数统计面板（各番张数排行 / 导入检测记录 / 配置计数器路径） */
+  const [frameStatsOpen, setFrameStatsOpen] = useState(false);
+
+  /** 直接拉起外部「张数计数器」：找不到程序时把提示交给用户，具体的路径在张数统计面板里配 */
+  const handleLaunchCounter = async () => {
+    try {
+      const result = await launchFrameCounter();
+      if (result.ok) message.success(`已启动张数计数器${result.exePath ? `：${result.exePath}` : ''}`);
+      else message.warning(result.error || '启动失败，请到「张数统计」里指定程序路径');
+    } catch (e) {
+      message.error('启动失败：' + (e instanceof Error ? e.message : '未知错误'));
+    }
+  };
 
   // 顶栏快捷栏配置（与 TopBar 通过 localStorage + 事件同步）
   const { ids: quickActionIds, toggle: toggleQuickAction } = useQuickActionIds();
@@ -263,6 +278,18 @@ const SettingsModal: React.FC<SettingsModalProps> = ({ open, onClose, onOpenBang
         <Row title="🧮 按模板权重重建总评列" hint="按当前模板权重重写 Excel 的 D 列公式与缓存值" onClick={() => void handleRebuildOverallColumn()} />
         <Row title="📐 维度管理" hint="编辑评分模板的维度、权重与字段" onClick={() => dispatch({ type: 'OPEN_MODAL', modal: 'templateManager' })} />
       </Group>
+      <Group title="张数统计">
+        <Row
+          title="🚀 启动张数计数器"
+          hint="拉起本机的「张数计数器」（ZSJC）；没配路径时自动找常见位置"
+          onClick={() => { void handleLaunchCounter(); }}
+        />
+        <Row
+          title="📊 张数统计"
+          hint="各番张数排行、导入检测记录、配置程序与记录路径"
+          onClick={() => setFrameStatsOpen(true)}
+        />
+      </Group>
       <Typography.Paragraph type="secondary" style={{ fontSize: 12, marginTop: 12 }}>
         这些操作会直接写回 Excel。写之前会自动生成快照，可在「存档与回退」里撤销。
       </Typography.Paragraph>
@@ -340,6 +367,9 @@ const SettingsModal: React.FC<SettingsModalProps> = ({ open, onClose, onOpenBang
         animeList={animeList}
         onApplied={(animeId, posterUrl) => dispatch({ type: 'SET_ANIME_POSTER', animeId, posterUrl })}
       />
+
+      {/* 张数统计（张数排行 / 检测记录导入 / 计数器路径） */}
+      <FrameStatsModal open={frameStatsOpen} onClose={() => setFrameStatsOpen(false)} />
     </>
   );
 };

@@ -32,6 +32,7 @@ import type { OperationSource } from './operations-log';
 import { createMusicClient } from './music-qq';
 import { createLoginWindowRunner, LoginWindowUnavailable } from './music-login-window';
 import { createLocalLibrary } from './local-library';
+import { registerFrameStatsRoutes } from './frame-stats';
 import { Readable } from 'stream';
 
 /** 数据根目录 */
@@ -148,6 +149,15 @@ export function createApiHandler({ DATA_DIR, fetchImpl, loadOrt }: ApiContext) {
 
   // AI 分析：模型调用全部走本地网关（浏览器直连第三方会被 CORS 拦下）
   registerAIRoutes(router, { DATA_DIR, fetchImpl });
+
+  /**
+   * 张数检测（外部「张数计数器」对接）。
+   *
+   * 只在 DATA_DIR 里写 frame-stats.json（配置 + 每部番保存的检测记录），
+   * 启动程序、扫描外部记录、把记录挂到番剧上都在这里；**不写 Excel** ——
+   * 「张数」列仍然由前端保存详情时走原来那条写表链路。
+   */
+  registerFrameStatsRoutes(router, { DATA_DIR, readJsonBody });
 
   // 拉片分析插件：/api/watch/*（依赖自检、看图自检、分析任务、报告与宫格图）
   // 插件边界见 plugins/watch-analysis/index.ts —— 主应用只在这一处接触它。

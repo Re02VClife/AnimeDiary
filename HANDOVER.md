@@ -1,6 +1,6 @@
 # AnimeDiary 进度与交接
 
-> 最后更新：**2026-11-17** · 当前版本 **1.3.56**
+> 最后更新：**2026-11-25** · 当前版本 **1.3.59**
 >
 > ⚠️ **从 1.3.36 起热更新不够用了**：新增的「拉片分析 / AI 影评」插件带 `plugins/`
 > 和 `dsh-video-storyboard` 依赖，**热更新 zip 里没有这些**。每次升级必须覆盖整个
@@ -75,7 +75,8 @@ stdout 一行 JSON，日志走 stderr），和 `ocr_bridge.py` 是同一个思�
 ├── 番评分.xlsx         ← 唯一真源；**AI 的评分绝不写进去**
 ├── watch-reports/      ← 每集报告 + 分镜图（sheets/epN/*.jpg）
 ├── ai-reviews/         ← 影评（series.json / ep01.json …）
-└── local-library.json  ← 本地番剧库绑定
+├── local-library.json  ← 本地番剧库绑定
+└── frame-stats.json    ← 张数检测：计数器路径 + 每部番挂的检测记录（不进 Excel）
 ```
 
 ### 0.5 这一轮踩过的坑（都修了，重做时会再遇到）
@@ -360,6 +361,49 @@ token：**输入 18,489 / 输出 8,344（含思维链 6,596）/ 共 26,833**。
 `[结构] 10 个候选边界…` 再跟 pretty-print JSON，`JSON.parse(stdout)` 必炸 ——
 `parseMeeJson()` 负责从第一个 `{` 抠到最后一个 `}`（有单测钉住）。
 
+### 0.11 张数统计：对接外部「张数计数器」（2026-11-25，1.3.59）
+
+**需求**：侧栏「维度排序」加「张数」；设置里加「张数统计」模块；集成外部检测脚本的快速启动入口，
+并把检测记录保存到每部番上（入口在详情面板**编辑模式**「张数」右边那格）。
+
+**外部程序**：ZSJC「动画作画张数计数器」（<https://github.com/Re02VClife/ZSJC>），本机装在
+`C:\Users\24628\PycharmProjects\ZSJC\dist\张数计数器\张数计数器.exe`，桌面有快捷方式
+`D:\Desktop\张数计数器.lnk`。它吐出两种 JSON：
+
+| 文件 | 形状 | 关键字段 |
+|---|---|---|
+| `cel_counter_records.json` | 顶层数组（实时运行记录，手动保存） | `name` / `avg_fps_filtered` / `total_filtered_cels` / `duration_sec` / `record_time` |
+| `reports/<subjectId>_<来源站>_<时间戳>.json` | 整季批量报告（kazumi 缓存导入） | `directory` / `avg_cels_per_sec` / `net_cels` / `duration_sec` / `net_duration_sec` |
+
+口径：**张数 = 净张/秒**（live 用 `avg_fps_filtered`，batch 用 `avg_cels_per_sec`），
+写进 Excel G 列；整段净张数（`total_filtered_cels` / `net_cels`）只存在记录里，不写表。
+
+**改动**：
+
+- `core/frame-stats.ts`：纯逻辑 —— 两种 JSON 的解析/归一化（字段名宽松，`cels_per_second`
+  也认）、排序、按 id 合并、汇总（均值/中位数/极值/总张数）、与本番的匹配打分。
+- `server/frame-stats.ts`：`frame-stats.json` 落盘（原子写）、自动发现计数器路径
+  （`ZSJC_EXE` → `%USERPROFILE%\PycharmProjects\ZSJC\dist\张数计数器` → 桌面）、
+  扫描实时记录 + 报告目录、**用 `local-library.json` 的目录绑定把批量报告直接对到番剧 key**、
+  `spawn(detached)` 启动程序、`/api/frame-stats/*` 七个路由（含 Electron 文件对话框选程序）。
+- `src/features/frame-stats/`：统计面板（番剧张数 / 检测记录两页、路径设置、启动）、
+  记录选择器（详情面板与统计面板共用；前者只填输入框、后者直接写表）、`useFrameStats`。
+- Sidebar / Context / AnimeGrid / App：`frameCount` 作为**伪维度**参与排序与分布
+  （和 `bgm` / `watchDate` 同一套分支），卡片与排名行带「张/秒」单位。
+- SettingsModal 工具页新增「张数统计」组：启动计数器 + 打开统计面板。
+- AnimeDetailModal 编辑模式：`张数记录` 项（启动计数器 / 保存记录），**阅读态不显示**。
+
+**坑**：
+
+- `AnimeEntry.bangumiId` **只有搜索添加那一次存在于内存**，Excel 没有这一列 —— 靠它匹配批量报告
+  基本失效。现在三条线索按可信度排：本地库目录绑定（服务端算好 `matchedKey`）>
+  Bangumi ID（含从「绑定链接」`https://bgm.tv/subject/<id>` 抠出来的）> 名字；
+  都能对不上时不自动写，只提示「未匹配番剧」。
+- 计数器把记录写在**程序目录**（实测打包版在 `_internal/` 下），从源码运行时写在源码根目录。
+  所以记录文件的候选位置有四个，挑 mtime 最新的。
+- 启动用 `spawn(detached, stdio:'ignore')` + `unref()`：计数器是独立 GUI，不能挂在应用进程树上。
+- dev 数据目录是仓库根，所以 `frame-stats.json` 也在仓库根（已 gitignore）。
+
 ---
 
 ## 1. 一分钟上手
@@ -489,6 +533,7 @@ plugins/watch-analysis/   自包含插件：拉片分析 + AI 影评（详见 §
   server/                 13 个路由 / 落盘 / 影评生成
   ui/                     面板组件（WatchTab / StoryboardViewer / AiReviewModal / WatchPanel）
 core/                     纯工具函数（math/color/text/date/character）
+  frame-stats.ts             张数检测记录的解析/汇总/匹配（纯函数，可单测）
   voice-clips.ts             语音：静音检测解析 + 片段挑选（纯函数，可单测）
   voice-search.ts            语音：B 站候选打分排序（纯函数，可单测）
 features/                 12 个业务模块
@@ -507,8 +552,10 @@ context/AnimeContext.tsx  useReducer 全局状态（~890 行）
 src/components/           UI 组件（AnimeGrid / AnimeDetailModal ~2490 行 / Sidebar / TopBar …）
   ExcelEditor.tsx         表格视图（应用内看/改列表数据）
   excel-editor-model.ts   表格视图的数据层（列定义/读值/排序/应用编辑，可单测）
+src/features/frame-stats/ 张数检测 UI（统计面板 / 记录选择器 / HTTP 客户端）
 src/types/index.ts        AnimeEntry / ScoreTemplate / 两个内置模板工厂
 server/api-routes.ts      共用的 /api 处理器（dev 中间件 + Electron 生产同源）
+server/frame-stats.ts     张数检测：计数器的发现/启动、记录扫描与落盘
 server/character-voice.ts 语音抓取：B 站搜索/下载 + ffmpeg 切片拼接
 ```
 
@@ -965,6 +1012,10 @@ atrim + concat 拼够 35 秒 → audio/{角色名}/voice.mp3
 - [ ] 表格视图目前**不支持新增/删除行**（只改已有行）。删除已有入口（卡片上的删除）；新增走「+ 新增」
 - [ ] 表格视图**排序状态不持久化**：关掉再打开会回到 Excel 原始行序（刻意的，避免下次打开看到
       "和文件里不一样"的顺序而误判）
+- [ ] **批量张数报告只对上 4/10**（2026-11-26 实测）：现在靠「本地番剧库目录绑定」+「绑定链接里的
+      Bangumi ID」。剩 126173 / 240038 / 329114 / 386809 / 394260 / 54433 只能在「番剧张数」页手动挑。
+      要做全自动得按 subject id 调 `api.bgm.tv/v0/subjects/{id}` 拿中日文名再匹配
+      （scan 时带缓存 + 走 `fetchImpl`/代理），否则「打开面板」会变成一次网络请求
 
 ### 待定口味
 
@@ -977,7 +1028,7 @@ atrim + concat 拼够 35 秒 → audio/{角色名}/voice.mp3
 
 ```bash
 npx tsc --noEmit                 # 类型（不含 plugins/*.mjs，见 5.9）
-npx vitest run                   # 单测（当前 994；完整数字以实际输出为准）
+npx vitest run                   # 单测（当前 1095；完整数字以实际输出为准）
 npm run build:api                # server/ 的语法检查 + 打包
 node .review/check-poster.js     # 抽查 Excel 的 posterUrl
 node .review/check-category.js   # 看 category 的派生结果

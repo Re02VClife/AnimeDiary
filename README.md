@@ -67,6 +67,22 @@
 
 ![模板管理](docs/screenshots/05-template.jpg)
 
+### 张数统计（作画枚数/秒）
+
+「张数」是作画密度的量化指标（每秒出现多少张新画面），**不是评分维度** —— 不进总评、不进雷达图，
+只作为「制作」维度的一条旁证。数据来自外部工具「张数计数器」
+（[ZSJC](https://github.com/Re02VClife/ZSJC)：实时截屏统计 / 离线整季导入），
+本应用负责**启动它、读它的记录、把结果挂到番剧上**：
+
+- **侧栏「维度排序」新增「张数」**：可排序、可看分布，排名行与卡片都带单位（张/秒），不会被当成 10 分制
+- **详情面板（编辑模式）的「张数记录」**：`启动计数器` 直接拉起外部程序；`保存记录` 从它写出的记录里挑一条挂到本番，
+  张数自动填进输入框（点「保存到 Excel」才真正写表，和面板里其他字段一样是暂存语义）
+- **设置 → 工具 → 张数统计**：各番张数排行、整季报告导入、计数器程序 / 记录文件 / 报告目录的路径设置
+- **对接协议**：任何检测器，只要能启动、并写出 `cel_counter_records.json`（数组，含
+  `name / avg_fps_filtered / duration_sec / total_filtered_cels`，也认 `cels_per_second` 这类通用字段）
+  或一个整季报告目录，就能直接接进来 —— 没有写死 ZSJC，程序与路径全在设置里配
+- **数据落点**：检测记录在数据目录的 `frame-stats.json`（不进 Excel）；Excel 的「张数」列（G 列）只存净张/秒
+
 ### 表格视图（应用内直接改列表）
 
 不用打开 Excel 就能看和改列表本身：
@@ -154,7 +170,7 @@
 | 桌面壳 | Electron 33 |
 | 数据存储 | Excel (.xlsx) + localStorage + IndexedDB |
 | 外部 API | Bangumi、AniList、LLM（DeepSeek / OpenAI 兼容协议） |
-| 测试 | Vitest（1051 用例） |
+| 测试 | Vitest（1095 用例） |
 
 ---
 
@@ -171,6 +187,7 @@ AnimeDiary/
 │   ├── anime-detail/     ScoreSlider 评分滑块
 │   ├── bangumi-sync/     Bangumi 账号绑定 / 条目匹配 / 评分上传
 │   ├── character-complete/  角色补全 + 角色卡合并
+│   ├── frame-stats/      张数检测对接（统计面板 / 记录选择 / 计数器路径）
 │   ├── image-management/ 海报 / 截图 / 去白底
 │   ├── media-complete/   数据补全面板
 │   ├── ranking/          百分位排名
@@ -189,6 +206,7 @@ AnimeDiary/
 Excel(.xlsx) ←→ /api 中间件 ←→ excel-service ←→ Context(reducer) ←→ UI
 localStorage / IndexedDB ←→ storage-service ←→ Context(reducer) ←→ UI
 外部 API(Bangumi / AniList / LLM) ←→ 各 service ←→ UI
+张数计数器(外部程序) ←→ /api/frame-stats/* ←→ frame-stats.json ←→ 张数统计面板 / 详情面板
 ```
 
 **为什么开发能跑、装上也一定能跑**：开发时 `/api/*` 由 Vite 插件提供，打包后由 Electron 主进程起一个

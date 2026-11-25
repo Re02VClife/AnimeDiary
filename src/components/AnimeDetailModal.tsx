@@ -1,6 +1,6 @@
 import { useState, useEffect, useMemo, useRef, useCallback } from 'react';
 import { message, Modal, InputNumber, Input, Tag, Descriptions, Button, Space, Tooltip, Select, Popover, Image, Typography, Checkbox, Slider, Segmented, DatePicker, Popconfirm } from 'antd';
-import { SaveOutlined, PlusOutlined, EditOutlined, LeftOutlined, RightOutlined, PictureOutlined, ImportOutlined, ThunderboltOutlined, TagOutlined, SearchOutlined, DeleteOutlined } from '@ant-design/icons';
+import { SaveOutlined, PlusOutlined, EditOutlined, LeftOutlined, RightOutlined, PictureOutlined, ImportOutlined, ThunderboltOutlined, TagOutlined, SearchOutlined, DeleteOutlined, RocketOutlined, DatabaseOutlined } from '@ant-design/icons';
 import dayjs from 'dayjs';
 import type { Dayjs } from 'dayjs';
 import type { AnimeEntry, AnimeTag, DimensionScore, DimensionReview, AnimeCategory, BangumiSearchItem, Dimension, DetailLayoutConfig, ReviewMeta, ReviewTimeline } from '../types';
@@ -31,6 +31,12 @@ import WatchPanel from '../../plugins/watch-analysis/ui/WatchPanel';
 import type { WatchPanelEpisode } from '../../plugins/watch-analysis/ui/WatchPanel';
 import { useLocalEpisodes } from '../features/local-library/local-store';
 import { animeKeyFor } from '../../core/music-links';
+import FrameRecordPicker from '../features/frame-stats/FrameRecordPicker';
+import { launchFrameCounter } from '../features/frame-stats/frame-stats-service';
+import { useFrameStats } from '../features/frame-stats/use-frame-stats';
+import { frameCountFromRecord } from '../../core/frame-stats';
+import { fmtCels, fmtTime } from '../features/frame-stats/format';
+import type { FrameStatRecord } from '../../core/frame-stats';
 
 const { TextArea } = Input;
 const { Paragraph } = Typography;
@@ -125,6 +131,22 @@ const AnimeDetailModal: React.FC<AnimeDetailModalProps> = ({
   const [charInput, setCharInput] = useState('');
   const [editingDimReview, setEditingDimReview] = useState<string | null>(null);
   const [editing, setEditing] = useState(false); // 编辑模式开关
+
+  /**
+   * 张数检测（外部「张数计数器」）。
+   *
+   * 入口只在编辑模式出现（黄色区域那两个按钮）：启动程序 + 把记录挂到本番。
+   * 记录本身由服务端存进 frame-stats.json；这里拿它只为了显示「已存几条 / 最近的值」。
+   * 读取放在编辑模式才开：正常浏览时不必为每部番拉一次记录。
+   */
+  const [framePickerOpen, setFramePickerOpen] = useState(false);
+  const [counterLaunching, setCounterLaunching] = useState(false);
+  const frameStats = useFrameStats(open && editing);
+  const savedFrameEntry = useMemo(
+    () => (anime ? frameStats.state?.entries.find((e) => e.key === animeKeyFor(anime)) : undefined),
+    [frameStats.state, anime],
+  );
+  const latestFrameRecord = savedFrameEntry?.records[0];
 
   /**
    * 本地番剧库里的集 → 拉片面板要的形状。
@@ -1065,6 +1087,34 @@ const AnimeDetailModal: React.FC<AnimeDetailModalProps> = ({
     }
   };
 
+  /** 拉起外部「张数计数器」（ZSJC）。没配程序路径时服务端会先找常见位置 */
+  const handleLaunchCounter = async () => {
+    setCounterLaunching(true);
+    try {
+      const result = await launchFrameCounter();
+      if (result.ok) {
+        message.success(`已启动张数计数器${result.exePath ? `：${result.exePath}` : ''}`);
+      } else {
+        message.warning(result.error || '启动失败：先到「设置 → 张数统计」指定程序路径');
+      }
+    } catch (e) {
+      message.error('启动失败：' + (e instanceof Error ? e.message : '未知错误'));
+    } finally {
+      setCounterLaunching(false);
+    }
+  };
+
+  /**
+   * 采用一条检测记录：只把张数填进输入框。
+   *
+   * 和这个面板里别的字段一样是**暂存语义** —— 点「保存到 Excel」才真正写表。
+   * 挑错一条记录时按「取消」就能回到原值，不会连带把评价之类的改动一起写出去。
+   */
+  const handleFrameRecordPicked = async (record: FrameStatRecord) => {
+    setEditFrameCount(round2(frameCountFromRecord(record)));
+    await frameStats.refreshState().catch(() => undefined);
+  };
+
   // 当前模板的字段配置（依赖本地 templateId 以支持即时切换）
   const templateCfg: TemplateFieldConfig = useMemo(() => {
     try {
@@ -1275,6 +1325,45 @@ const AnimeDetailModal: React.FC<AnimeDetailModalProps> = ({
               onChange={(v) => setEditFrameCount(v != null ? round2(v) : undefined)}
               placeholder="分数" style={{ width: 90 }} />
           ) : (anime.frameCount ? <span style={{ color: 'var(--text-primary)', fontWeight: 500 }}>{formatScore(anime.frameCount)}</span> : '-')}
+        </Descriptions.Item>
+      )}
+      {/*
+        张数检测入口：只在编辑模式出现，正好填在「张数」右边那格（原来空着）。
+        两个动作对应外部的「张数计数器」：启动程序 / 把他的记录挂到本番。
+        记录不进 Excel（只有张数进 G 列），详情存 frame-stats.json。
+      */}
+      {templateCfg.showFrameCount && editing && (
+        <Descriptions.Item label="张数记录">
+          <div className="frame-entry-row">
+            <Tooltip title="拉起本机的「张数计数器」（ZSJC），实时统计窗口会浮在播放器上">
+              <Button
+                size="small"
+                icon={<RocketOutlined />}
+                loading={counterLaunching}
+                onClick={() => { void handleLaunchCounter(); }}
+              >
+                启动计数器
+              </Button>
+            </Tooltip>
+            <Tooltip
+              title={latestFrameRecord ? (
+                <span>
+                  把计数器写出的记录挂到本番，张数填进左边的输入框（保存时才写 Excel）<br />
+                  最近一条：{latestFrameRecord.name} · {fmtCels(latestFrameRecord.celsPerSecond)} 张/秒 · {fmtTime(latestFrameRecord.recordedAt)}
+                </span>
+              ) : '把计数器写出的记录挂到本番，并把张数填进左边的输入框（保存时才写 Excel）'}
+            >
+              <Button
+                size="small"
+                icon={<DatabaseOutlined />}
+                onClick={() => setFramePickerOpen(true)}
+              >
+                {savedFrameEntry && savedFrameEntry.records.length > 0
+                  ? `记录 ${savedFrameEntry.records.length} 条`
+                  : '保存记录'}
+              </Button>
+            </Tooltip>
+          </div>
         </Descriptions.Item>
       )}
       {templateCfg.showEpisodes && (
@@ -2747,6 +2836,16 @@ const AnimeDetailModal: React.FC<AnimeDetailModalProps> = ({
         initialEpisode={anime.currentEpisode}
       />
     )}
+
+    {/* 张数检测记录：挑一条挂到本番，采用后只填「张数」输入框 */}
+    <FrameRecordPicker
+      open={framePickerOpen}
+      anime={anime}
+      onClose={() => setFramePickerOpen(false)}
+      onPicked={handleFrameRecordPicked}
+      pickedHint={(record) => `已填入张数 ${fmtCels(record.celsPerSecond)}（${record.name}），点「保存到 Excel」写入`}
+      hint="采用后：记录存进本机的「张数检测」档案，张数填进上面的输入框；点「保存到 Excel」才写进表格。"
+    />
     </>
   );
 };

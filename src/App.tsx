@@ -479,7 +479,7 @@ const App: React.FC = () => {
             <div className="filter-strip">
               {sortByDim && (
                 <>
-                  <span>按 <span style={{ color: 'var(--brand-primary)' }}>{sortByDim === 'namesort' ? '番名' : sortByDim === 'bgm' ? 'BGM' : sortByDim === 'watchDate' ? '观看时间' : sortByDim}</span> 排序</span>
+                  <span>按 <span style={{ color: 'var(--brand-primary)' }}>{sortByDim === 'namesort' ? '番名' : sortByDim === 'bgm' ? 'BGM' : sortByDim === 'watchDate' ? '观看时间' : sortByDim === 'frameCount' ? '张数' : sortByDim}</span> 排序</span>
                   <span style={{ color: 'var(--text-muted)' }}>{sortByDim === 'watchDate' ? (sortOrder === 'desc' ? '↓新到旧' : '↑旧到新') : (sortOrder === 'desc' ? '↓高到低' : '↑低到高')}</span>
                   <Button size="small" type="text" style={{ color: 'var(--text-secondary)', fontSize: 11 }}
                     onClick={() => dispatch({ type: 'SET_SORT', dimKey: null, order: 'desc' })}>清除排序</Button>

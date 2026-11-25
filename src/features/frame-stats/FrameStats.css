@@ -1,0 +1,287 @@
+/**
+ * FrameStats.css — 张数统计面板 / 记录选择器
+ *
+ * 只用主题变量（见 src/theme/presets.ts 与 index.css），深浅色自动跟着走。
+ */
+
+.frame-stats-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  margin-bottom: 10px;
+}
+
+.frame-stats-title {
+  font-size: 16px;
+  font-weight: 700;
+  color: var(--text-primary);
+}
+
+.frame-stats-sub {
+  font-size: 11px;
+  color: var(--text-muted);
+  margin-top: 2px;
+}
+
+.frame-stats-status {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 8px 10px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-quaternary);
+  border: 1px solid var(--border-primary);
+  margin-bottom: 10px;
+}
+
+.frame-stats-path {
+  font-size: 11px;
+  color: var(--text-secondary);
+  font-family: ui-monospace, Consolas, 'Courier New', monospace;
+  max-width: 520px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.frame-stats-meta {
+  font-size: 11px;
+  color: var(--text-muted);
+  margin-left: auto;
+}
+
+.frame-stats-cards {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.frame-stats-card {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+  background: linear-gradient(135deg, rgba(251, 114, 153, 0.1), rgba(251, 114, 153, 0.02));
+  border: 1px solid rgba(251, 114, 153, 0.18);
+}
+
+.frame-stats-card-value {
+  font-size: 20px;
+  font-weight: 700;
+  color: var(--brand-primary);
+  line-height: 1.2;
+  font-variant-numeric: tabular-nums;
+}
+
+.frame-stats-card-label {
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+.frame-stats-error {
+  font-size: 12px;
+  color: var(--color-error);
+  padding: 6px 10px;
+  border-radius: var(--radius-sm);
+  border: 1px dashed color-mix(in srgb, var(--color-error) 40%, transparent);
+  background: color-mix(in srgb, var(--color-error) 8%, transparent);
+  margin-bottom: 10px;
+}
+
+.frame-stats-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 8px;
+  flex-wrap: wrap;
+}
+
+.frame-stats-toolbar-hint {
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+.frame-stats-cell-meta {
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+/* ── 记录行（选择器与统计面板共用）── */
+
+.frame-record-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 370px;
+  overflow-y: auto;
+  padding-right: 2px;
+}
+
+.frame-record-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 10px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-quaternary);
+  border: 1px solid var(--border-primary);
+  transition: border-color var(--duration-fast) ease, background var(--duration-fast) ease;
+}
+
+.frame-record-row:hover {
+  border-color: color-mix(in srgb, var(--brand-primary) 40%, transparent);
+  background: var(--bg-tertiary);
+}
+
+.frame-record-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.frame-record-title {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+
+.frame-record-name {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 280px;
+}
+
+.frame-record-meta {
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+.frame-record-value {
+  display: flex;
+  align-items: baseline;
+  gap: 3px;
+  min-width: 78px;
+  justify-content: flex-end;
+}
+
+.frame-record-number {
+  font-size: 16px;
+  font-weight: 700;
+  color: var(--brand-primary);
+  font-variant-numeric: tabular-nums;
+}
+
+.frame-record-unit {
+  font-size: 10px;
+  color: var(--text-muted);
+}
+
+.frame-record-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: 0 0 auto;
+}
+
+.frame-tag {
+  font-size: 10px;
+  margin: 0;
+}
+
+/* ── 选择器 ── */
+
+.frame-picker-toolbar {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  margin-bottom: 8px;
+}
+
+.frame-picker-sources {
+  display: flex;
+  gap: 12px;
+  flex-wrap: wrap;
+  font-size: 11px;
+  color: var(--text-muted);
+  margin-bottom: 8px;
+}
+
+.frame-picker-saved {
+  color: var(--brand-primary);
+}
+
+.frame-picker-hint {
+  font-size: 11px;
+  color: var(--text-muted);
+  margin-top: 10px;
+  line-height: 1.6;
+}
+
+.frame-picker-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.frame-picker-footnote {
+  font-size: 11px;
+  color: var(--text-muted);
+  text-align: left;
+}
+
+/* ── 路径设置 ── */
+
+.frame-stats-config {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.frame-stats-config label {
+  font-size: 12px;
+  color: var(--text-secondary);
+  margin-top: 6px;
+}
+
+.frame-stats-optional {
+  color: var(--text-muted);
+  font-weight: 400;
+}
+
+.frame-stats-config-actions {
+  display: flex;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.frame-stats-modal .ant-tabs-nav {
+  margin-bottom: 8px;
+}
+
+/* ── 详情面板编辑区的那两个入口 ── */
+
+.frame-entry-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: nowrap;
+}
+
+/* 两个按钮挤在一个 Descriptions 单元格里：高度和字号都收一档，能不换行 */
+.frame-entry-row .ant-btn {
+  height: 22px;
+  padding: 0 6px;
+  font-size: 11px;
+}

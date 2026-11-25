@@ -192,8 +192,10 @@ function animeReducer(state: AnimeState, action: AnimeAction): AnimeState {
     case 'SET_CATEGORY': {
       // 切分类时清掉"按维度分"的排序：在看/想看这类条目没评分，
       // 继续按总评排会被 .filter(ov > 0) 全部滤掉，列表直接空掉。
-      // 番名 / 观看时间不是维度分，与分类无关，保留。
-      const keepSort = state.sortByDim === 'watchDate' || state.sortByDim === 'namesort';
+      // 番名 / 观看时间 / 张数不是维度分，与分类无关，保留。
+      const keepSort = state.sortByDim === 'watchDate'
+        || state.sortByDim === 'namesort'
+        || state.sortByDim === 'frameCount';
       return { ...state, activeCategory: action.payload, sortByDim: keepSort ? state.sortByDim : null };
     }
 
@@ -484,6 +486,16 @@ export const AnimeProvider: React.FC<{ children: React.ReactNode }> = ({ childre
           if (!kb) return -1;
           return state.sortOrder === 'asc' ? ka.localeCompare(kb) : kb.localeCompare(ka);
         });
+      } else if (state.sortByDim === 'frameCount') {
+        // 张数（张/秒）：没测过的不算「最低」，直接排到最后而不是当 0 参与比较
+        const frameKey = (a: AnimeEntry) => (a.frameCount && a.frameCount > 0 ? a.frameCount : null);
+        list = [...list]
+          .filter((a) => frameKey(a) !== null)
+          .sort((a, b) => {
+            const va = frameKey(a)!;
+            const vb = frameKey(b)!;
+            return state.sortOrder === 'asc' ? va - vb : vb - va;
+          });
       } else {
         list = rankByDimension(list, state.sortByDim);
         if (state.sortOrder === 'asc') list = list.reverse();

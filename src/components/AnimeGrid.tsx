@@ -196,6 +196,10 @@ const AnimeGrid: React.FC<AnimeGridProps> = ({
         } else if (activeDim === 'bgm' && anime.bangumiScore) {
           dimScore = `BGM ${formatScore(anime.bangumiScore)}`;
           dimValue = anime.bangumiScore;
+        } else if (activeDim === 'frameCount' && anime.frameCount) {
+          // 张数（张/秒）不是评分，单位不一样，标出来免得被当成 10 分制
+          dimScore = `张数 ${formatScore(anime.frameCount)}`;
+          dimValue = anime.frameCount;
         } else if (activeDim) {
           const s = anime.scores.find((sc) => sc.dimensionKey === activeDim);
           const label = (templateDims || []).find((d) => d.key === activeDim)?.label || activeDim;

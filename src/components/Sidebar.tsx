@@ -2,6 +2,7 @@ import { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import { message, Segmented, Input, Button, Popconfirm } from 'antd';
 import { PlusOutlined, EditOutlined, CloseOutlined } from '@ant-design/icons';
 import type { AnimeEntry, Dimension } from '../types';
+import { CHARACTER_TEMPLATE_ID } from '../types';
 import { getTemplate, getTemplateDimensions } from '../../features/anime-data/template-service';
 import { calcEntryOverall } from '../../core/overall';
 import { rankByDimension } from '../../features/ranking/ranking-service';
@@ -37,10 +38,21 @@ function saveTagPresets(presets: string[]): void {
   localStorage.setItem(TAG_PRESETS_KEY, JSON.stringify(presets));
 }
 
-/** 伪维度：BGM / 番名 / 观看时间 */
+/** 伪维度：BGM / 番名 / 观看时间 / 张数 */
 const BGM_DIM: Dimension = { key: 'bgm', label: 'BGM评分', description: 'Bangumi 评分', weight: 0 };
 const NAME_DIM: Dimension = { key: 'namesort', label: '番名', description: '按番剧名称排序', weight: 0 };
 const WATCH_DIM: Dimension = { key: 'watchDate', label: '观看时间', description: '按观看时间排序：最近看的在前，没有记录的排最后（初始默认）', weight: 0 };
+/**
+ * 张数（作画枚数/秒）。
+ * 它在 Excel 的 G 列、不是评分维度（不进总评、不进雷达图），所以和 BGM 一样按伪维度处理：
+ * 只参与排序与分布，不参与任何加权。
+ */
+const FRAME_DIM: Dimension = {
+  key: 'frameCount',
+  label: '张数',
+  description: '按作画张数排序（张/秒，由本机「张数计数器」测出来，Excel G 列）',
+  weight: 0,
+};
 
 /**
  * 「维度排序」默认只列前 N 名。
@@ -243,6 +255,12 @@ const Sidebar: React.FC<SidebarProps> = ({ collapsed = false, onOpenSettings }) 
         return kb.localeCompare(ka);
       });
     }
+    if (activeDim === 'frameCount') {
+      // 没测过张数的排最后（0 分不等于「最低」，只是没有数据）
+      return [...templateFiltered]
+        .filter((a) => (a.frameCount ?? 0) > 0)
+        .sort((a, b) => (b.frameCount ?? 0) - (a.frameCount ?? 0));
+    }
     return rankByDimension(templateFiltered, activeDim);
   }, [templateFiltered, activeDim]);
 
@@ -252,9 +270,15 @@ const Sidebar: React.FC<SidebarProps> = ({ collapsed = false, onOpenSettings }) 
     [allRanked, sortDir],
   );
 
-  /** 当前可用的排序标签：维度 + 观看时间 / BGM / 番名 伪维度 */
+  /** 当前可用的排序标签：维度 + 观看时间 / 张数 / BGM / 番名 伪维度 */
   const chipDims = useMemo(
-    () => [...activeDims, WATCH_DIM, ...(activeTemplateId === 'default' ? [BGM_DIM, NAME_DIM] : [])],
+    () => [
+      ...activeDims,
+      WATCH_DIM,
+      // 张数只对番剧有意义（角色卡没有作画张数）
+      ...(activeTemplateId === CHARACTER_TEMPLATE_ID ? [] : [FRAME_DIM]),
+      ...(activeTemplateId === 'default' ? [BGM_DIM, NAME_DIM] : []),
+    ],
     [activeDims, activeTemplateId],
   );
 
@@ -265,6 +289,7 @@ const Sidebar: React.FC<SidebarProps> = ({ collapsed = false, onOpenSettings }) 
   const dimScoreOf = useCallback((entry: AnimeEntry): number => {
     if (activeDim === 'overall') return calcEntryOverall(entry, getTemplateDimensions);
     if (activeDim === 'bgm') return entry.bangumiScore ?? 0;
+    if (activeDim === 'frameCount') return entry.frameCount ?? 0;
     if (activeDim === 'namesort' || activeDim === 'watchDate') return 0;
     return entry.scores.find((s) => s.dimensionKey === activeDim)?.score ?? 0;
   }, [activeDim]);
@@ -432,6 +457,8 @@ const Sidebar: React.FC<SidebarProps> = ({ collapsed = false, onOpenSettings }) 
                       {activeDim === 'namesort' ? '' :
                        activeDim === 'watchDate'
                         ? <span style={{ fontSize: 11, fontWeight: 500, color: 'var(--text-secondary)' }}>{anime.watchDate || anime.createdAt || '无记录'}</span>
+                        : activeDim === 'frameCount'
+                         ? <span style={{ fontSize: 11, fontWeight: 600 }}>{formatScore(anime.frameCount)} <span style={{ fontWeight: 400, color: 'var(--text-muted)' }}>张/秒</span></span>
                         : activeDim === 'overall'
                          ? formatScore(calcEntryOverall(anime, getTemplateDimensions))
                          : activeDim === 'bgm'
