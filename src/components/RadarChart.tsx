@@ -8,7 +8,7 @@
 import ReactECharts from 'echarts-for-react';
 import { useMemo } from 'react';
 import type { AnimeEntry } from '../types';
-import { getActiveDimensions } from '../../features/anime-data/template-service';
+import { getTemplateDimensions } from '../../features/anime-data/template-service';
 import { buildPercentileMap, getPercentileScores } from '../../features/ranking/ranking-service';
 import { fmt2 } from '../../core/math';
 
@@ -34,9 +34,16 @@ const RadarChart: React.FC<RadarChartProps> = ({
   radarMin = 0,
 }) => {
   const stats = useMemo(() => buildPercentileMap(allAnime), [allAnime]);
+
+  /**
+   * 维度只取决于模板 ID —— 不要把 `anime` 整个放进依赖：
+   * 详情面板拖评分滑条时 anime 会每帧换一个新对象，那会让这里每帧读一次
+   * localStorage 里的模板（getTemplate 内部 JSON.parse），拖动明显发涩。
+   */
+  const resolvedTemplateId = templateId || anime.templateId;
   const templateDims = useMemo(
-    () => templateId ? getActiveDimensions({ ...anime, templateId }) : getActiveDimensions(anime),
-    [anime, templateId],
+    () => getTemplateDimensions(resolvedTemplateId),
+    [resolvedTemplateId],
   );
   const percentileData = useMemo(
     () => getPercentileScores(anime, stats, templateDims),

@@ -173,7 +173,13 @@ const AnimeDetailModal: React.FC<AnimeDetailModalProps> = ({
   }, [open]);
 
   // 维度排名浮层状态
-  const [hoveredDim, setHoveredDim] = useState<{ key: string; score: number } | null>(null);
+  /**
+   * 悬停中的维度（只记 key，不记分数）。
+   *
+   * 分数必须每次从 `scores` 现取：以前这里连分数一起存，拖滑条时榜单一直拿
+   * 进入那一瞬间的旧值，只有鼠标移开再移回来才「刷新」。
+   */
+  const [hoveredDim, setHoveredDim] = useState<{ key: string } | null>(null);
   const [rankingVisible, setRankingVisible] = useState(false);
   const hoverLeaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const higherPanelRef = useRef<HTMLDivElement | null>(null);
@@ -369,6 +375,26 @@ const AnimeDetailModal: React.FC<AnimeDetailModalProps> = ({
     });
   };
 
+  /**
+   * 「正在编辑的条目」：把面板里的本地 state（scores / templateId）盖到持久化条目上。
+   *
+   * 雷达图和维度排名榜都必须读它。以前它们读的是 `anime`（上次保存进 Excel 的
+   * 快照），于是拖评分滑条时只有数字在动，图与榜单要关掉面板重开才刷新。
+   */
+  const liveAnime = useMemo<AnimeEntry | null>(
+    () => (anime ? { ...anime, scores, templateId } : null),
+    [anime, scores, templateId],
+  );
+
+  /**
+   * 雷达图的样本池：编辑时用「当前分数」顶替原条目，好让百分位分布跟着实时分数走。
+   * 只读态直接复用 allAnime 的引用，避免每次渲染都白算一遍分布。
+   */
+  const radarAnimeList = useMemo(() => {
+    if (!liveAnime || !editing) return allAnime;
+    return allAnime.map((a) => (a.id === liveAnime.id ? liveAnime : a));
+  }, [allAnime, editing, liveAnime]);
+
   // ── 维度排名浮层：计算悬停维度的近 20 项 ──
   const nearbyRanking = useMemo(() => {
     if (!hoveredDim || !anime) return null;
@@ -385,7 +411,8 @@ const AnimeDetailModal: React.FC<AnimeDetailModalProps> = ({
       })
       .filter((a) => a.score > 0);
 
-    const currentScore = hoveredDim.score;
+    // 当前分数每次都从本地 state 现取 —— 拖滑条时榜单才会跟着分界移动
+    const currentScore = scores.find((s) => s.dimensionKey === hoveredDim.key)?.score ?? 0;
     // 按分数降序排列
     entries.sort((a, b) => b.score - a.score);
 
@@ -403,7 +430,7 @@ const AnimeDetailModal: React.FC<AnimeDetailModalProps> = ({
     const lower = lowerCombined.slice(0, 20);
 
     return { higher, lower };
-  }, [hoveredDim, anime, allAnime]);
+  }, [hoveredDim, anime, allAnime, scores]);
 
   // 左侧面板数据更新时自动滚到底部（最接近当前分的条目在底部）
   useEffect(() => {
@@ -412,19 +439,20 @@ const AnimeDetailModal: React.FC<AnimeDetailModalProps> = ({
     }
   }, [nearbyRanking?.higher, rankingVisible]);
 
-  // 维度行鼠标进入 → 立即显示
-  const handleDimEnter = useCallback((dimKey: string, score: number) => {
+  // 维度行鼠标进入 → 立即显示（只记维度 key，分数在渲染时现取，见 nearbyRanking）
+  const handleDimEnter = useCallback((dimKey: string) => {
     if (hoverLeaveTimerRef.current) { clearTimeout(hoverLeaveTimerRef.current); hoverLeaveTimerRef.current = null; }
-    setHoveredDim({ key: dimKey, score });
+    setHoveredDim({ key: dimKey });
     setRankingVisible(true);
   }, []);
 
-  // 维度行鼠标离开 → 2 秒后渐隐
+  // 维度行鼠标离开 → 2 秒后渐隐；但滑条正开在这一维上时别收，用户还在调分
   const handleDimLeave = useCallback(() => {
+    if (sliderDim && hoveredDim?.key === sliderDim) return;
     hoverLeaveTimerRef.current = setTimeout(() => {
       setRankingVisible(false);
     }, 2000);
-  }, []);
+  }, [sliderDim, hoveredDim]);
 
   // 排名条目点击 → 跳转到对应番剧
   const handleRankingClick = useCallback((entry: AnimeEntry) => {
@@ -738,6 +766,10 @@ const AnimeDetailModal: React.FC<AnimeDetailModalProps> = ({
       setEditingDimReview(null);
       setEditing(false); // 每次打开默认查看模式
       setSliderDim(null);
+      // 换条目/重开面板时把排名浮层也收掉：否则会带着上一部番悬停的维度继续显示
+      if (hoverLeaveTimerRef.current) { clearTimeout(hoverLeaveTimerRef.current); hoverLeaveTimerRef.current = null; }
+      setHoveredDim(null);
+      setRankingVisible(false);
       setAiAnalysisResult(null);
       setAiAnalysisError(null);
       setAutoTagResult(null);
@@ -1980,7 +2012,14 @@ const AnimeDetailModal: React.FC<AnimeDetailModalProps> = ({
               </div>
             )}
             <div style={{ position: 'relative', height: 300, marginBottom: editing ? 0 : 14 }}>
-              <RadarChart key={radarKey} anime={anime} allAnime={allAnime} templateId={templateId} radarMode={radarMode} radarMin={radarMin} />
+              <RadarChart
+                key={radarKey}
+                anime={liveAnime || anime}
+                allAnime={radarAnimeList}
+                templateId={templateId}
+                radarMode={radarMode}
+                radarMin={radarMin}
+              />
 
               {/* ── 维度排名浮层（悬停维度评分时在雷达图左右浮现） ── */}
               {nearbyRanking && (
@@ -2143,7 +2182,7 @@ const AnimeDetailModal: React.FC<AnimeDetailModalProps> = ({
                 return (
                   <div
                     key={dim.key}
-                    onMouseEnter={() => handleDimEnter(dim.key, score || 0)}
+                    onMouseEnter={() => handleDimEnter(dim.key)}
                     onMouseLeave={handleDimLeave}
                     style={{
                       display: 'flex', alignItems: 'center', gap: 6, minWidth: 0,
@@ -2192,7 +2231,15 @@ const AnimeDetailModal: React.FC<AnimeDetailModalProps> = ({
                         const n = Number(v);
                         return Number.isFinite(n) ? fmt2(n) : String(v);
                       }}
-                      onFocus={() => { if (editing) setSliderDim(dim.key); }}
+                      onFocus={() => {
+                        if (!editing) return;
+                        // 聚焦即视为「正在调这一维」：打开滑条，同时把临近榜定位到这一维，
+                        // 这样拖滑条时榜单和雷达图都能实时跟着变
+                        if (hoverLeaveTimerRef.current) { clearTimeout(hoverLeaveTimerRef.current); hoverLeaveTimerRef.current = null; }
+                        setSliderDim(dim.key);
+                        setHoveredDim({ key: dim.key });
+                        setRankingVisible(true);
+                      }}
                       style={{
                         // 八格同宽：以前「电波」单独给 64px，同一排里会突出一截
                         flex: '0 0 62px', width: 62,
@@ -2217,7 +2264,12 @@ const AnimeDetailModal: React.FC<AnimeDetailModalProps> = ({
                 dimLabel={DIMENSION_LABEL_MAP[sliderDim] || sliderDim}
                 isVibe={sliderDim === 'vibe'}
                 onChange={(v) => handleScoreChange(sliderDim, v)}
-                onClose={() => setSliderDim(null)}
+                onClose={() => {
+                  setSliderDim(null);
+                  // 滑条收掉后浮层也收（用户若还在维度区，重新 hover 会再弹出来）
+                  setHoveredDim(null);
+                  setRankingVisible(false);
+                }}
                 sliderRef={sliderRef}
               />
             )}

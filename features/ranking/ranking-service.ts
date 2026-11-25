@@ -58,6 +58,36 @@ export function buildPercentileMap(allAnime: AnimeEntry[]): AllStats {
 }
 
 /**
+ * 单个分数在样本里的百分位（0-100，向上取整到整数）。
+ *
+ * 优先用 `buildPercentileMap` 预先算好的映射；命中不了时按插入位置插值。
+ * 为什么需要兜底：详情面板编辑时分数还没写回列表，滑条拖出来的值往往不在
+ * 已有样本里 —— 以前这里 `?? 0`，于是雷达图那根轴直接缩到中心（看起来像
+ * 「改了分数雷达图不更新」），其实是被当成了 0 分。
+ * 插值口径与建表口径一致：升序数组里第 i 个 → `round(i / (n-1) * 100)`。
+ */
+export function percentileForScore(dimStats: DimensionStats | undefined, score: number): number {
+  if (!dimStats || !(score > 0)) return 0;
+  const exact = dimStats.percentileMap.get(score);
+  if (exact !== undefined) return exact;
+
+  const scores = dimStats.allScores;
+  const n = scores.length;
+  if (n === 0) return 0;
+  if (n === 1) return 50;
+
+  // 二分找第一个 >= score 的下标（scores 已升序）
+  let lo = 0;
+  let hi = n;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (scores[mid] < score) lo = mid + 1;
+    else hi = mid;
+  }
+  return Math.min(100, Math.max(0, Math.round((lo / (n - 1)) * 100)));
+}
+
+/**
  * 计算某部番各维度的百分位排名
  * @param anime 目标番剧
  * @param stats 全体统计（由 buildPercentileMap 生成）
@@ -76,10 +106,9 @@ export function getPercentileScores(
     const score = anime.scores.find((s) => s.dimensionKey === dim.key);
     const rawScore = score?.score ?? 0;
 
-    let percentile = 0;
-    if (rawScore > 0 && stats[dim.key]) {
-      percentile = stats[dim.key].percentileMap.get(rawScore) ?? 0;
-    }
+    // 百分位查表 + 插值兜底：编辑中的分数不在样本里时也要给出接近的位次，
+    // 不能回 0（否则雷达图会缩到圆心）
+    const percentile = percentileForScore(stats[dim.key], rawScore);
 
     result.push({
       dimensionKey: dim.key,

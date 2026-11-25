@@ -2,7 +2,7 @@
  * features/ranking 集成测试
  */
 import { describe, it, expect } from 'vitest';
-import { buildPercentileMap, getPercentileScores, rankByDimension } from '../../../features/ranking/ranking-service';
+import { buildPercentileMap, getPercentileScores, percentileForScore, rankByDimension } from '../../../features/ranking/ranking-service';
 import type { AnimeEntry } from '../../../src/types';
 
 /** 创建简单测试番剧 */
@@ -84,6 +84,55 @@ describe('getPercentileScores', () => {
     const pcts = getPercentileScores(list[0], stats); // 只有 audio
     const plotPct = pcts.find((p) => p.dimensionKey === 'plot');
     expect(plotPct?.rawScore).toBe(0);
+  });
+
+  it('样本之外的分数（滑条正在拖的值）按插入位置插值，而不是回 0', () => {
+    const list = [
+      makeAnime('1', { audio: 5 }),
+      makeAnime('2', { audio: 7 }),
+      makeAnime('3', { audio: 9 }),
+    ];
+    const stats = buildPercentileMap(list);
+    // 8 分不在样本 [5,7,9] 里：插入位置 2 → round(2/2*100)=100
+    const outside = makeAnime('x', { audio: 8 });
+    const pct = getPercentileScores(outside, stats).find((p) => p.dimensionKey === 'audio');
+    expect(pct?.percentile).toBe(100);
+    // 6 分落在 5 和 7 之间：插入位置 1 → 50
+    const between = makeAnime('y', { audio: 6 });
+    expect(getPercentileScores(between, stats).find((p) => p.dimensionKey === 'audio')?.percentile).toBe(50);
+  });
+});
+
+describe('percentileForScore', () => {
+  /** 与 buildPercentileMap 同口径的迷你统计（单样本 = 50，其余按升序位置取百分比） */
+  const statsOf = (scores: number[]) => {
+    const sorted = [...scores].sort((a, b) => a - b);
+    const n = sorted.length;
+    return {
+      allScores: sorted,
+      percentileMap: new Map(sorted.map((s, i) => [s, n > 1 ? Math.round((i / (n - 1)) * 100) : 50])),
+    };
+  };
+
+  it('命中映射时原样返回（相同分数已在建表时取最高位次）', () => {
+    const stats = buildPercentileMap([makeAnime('1', { audio: 5 }), makeAnime('2', { audio: 9 })]);
+    expect(percentileForScore(stats['audio'], 5)).toBe(0);
+    expect(percentileForScore(stats['audio'], 9)).toBe(100);
+  });
+
+  it('不在样本里时按插入位置插值', () => {
+    const stats = statsOf([5, 7, 9]);
+    expect(percentileForScore(stats, 4)).toBe(0);   // 低于最小值
+    expect(percentileForScore(stats, 6)).toBe(50);  // 5 与 7 之间
+    expect(percentileForScore(stats, 8)).toBe(100); // 7 与 9 之间 → 插入位置 2
+    expect(percentileForScore(stats, 99)).toBe(100); // 高于最大值，百分位封顶
+  });
+
+  it('0 分 / 空样本 / 单样本', () => {
+    expect(percentileForScore(statsOf([5, 7, 9]), 0)).toBe(0);
+    expect(percentileForScore(statsOf([]), 6)).toBe(0);
+    expect(percentileForScore(statsOf([6]), 6)).toBe(50);
+    expect(percentileForScore(undefined, 6)).toBe(0);
   });
 });
 
