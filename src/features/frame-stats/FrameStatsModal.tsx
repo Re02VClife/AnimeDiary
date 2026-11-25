@@ -56,6 +56,14 @@ const FrameStatsModal: React.FC<FrameStatsModalProps> = ({ open, onClose }) => {
   const [launching, setLaunching] = useState(false);
   const [pickerAnime, setPickerAnime] = useState<AnimeEntry | null>(null);
 
+  /**
+   * 扫描页「存到匹配番剧」的二次确认。
+   * 不用 `Modal.confirm`：静态方法不走 ConfigProvider，深色主题下会弹出一个白框；
+   * 这里用受控 Modal，和面板其它弹窗同一套主题。
+   */
+  const [pendingSave, setPendingSave] = useState<{ record: FrameStatRecord; anime: AnimeEntry } | null>(null);
+  const [savingRecord, setSavingRecord] = useState(false);
+
   // ── 路径设置 ──
   const [configOpen, setConfigOpen] = useState(false);
   const [exePath, setExePath] = useState('');
@@ -211,36 +219,30 @@ const FrameStatsModal: React.FC<FrameStatsModalProps> = ({ open, onClose }) => {
     await refreshState();
   };
 
-  /** 扫描页里「一键存到匹配番剧」 */
-  const handleQuickSave = async (record: FrameStatRecord, anime: AnimeEntry) => {
+  /** 扫描页里「一键存到匹配番剧」：先弹确认，再写记录 + 写回 Excel */
+  const handleQuickSave = (record: FrameStatRecord, anime: AnimeEntry) => {
+    setPendingSave({ record, anime });
+  };
+
+  const confirmQuickSave = async () => {
+    if (!pendingSave) return;
+    const { record, anime } = pendingSave;
     const value = frameCountFromRecord(record);
-    Modal.confirm({
-      title: '把这条检测记录存进番剧？',
-      content: (
-        <div style={{ fontSize: 13, lineHeight: 1.8 }}>
-          番剧：《{anime.title}》<br />
-          张数：{fmtCels(anime.frameCount)} → <b>{value} 张/秒</b><br />
-          <span style={{ color: 'var(--text-muted)', fontSize: 12 }}>
-            会保存完整记录，并把张数写回 Excel（自动留快照）
-          </span>
-        </div>
-      ),
-      okText: '保存并写入',
-      cancelText: '取消',
-      onOk: async () => {
-        try {
-          await saveFrameStatRecord(animeKeyFor(anime), anime.title, record);
-          if (anime.frameCount !== value) {
-            const fresh = animeList.find((a) => a.id === anime.id) || anime;
-            await handleSaveAnime({ ...fresh, frameCount: value }, true);
-          }
-          await refreshState();
-          message.success(`已保存到《${anime.title}》`);
-        } catch (e) {
-          message.error('保存失败：' + (e instanceof Error ? e.message : '未知错误'));
-        }
-      },
-    });
+    setSavingRecord(true);
+    try {
+      await saveFrameStatRecord(animeKeyFor(anime), anime.title, record);
+      const fresh = animeList.find((a) => a.id === anime.id) || anime;
+      if (fresh.frameCount !== value) {
+        await handleSaveAnime({ ...fresh, frameCount: value }, true);
+      }
+      await refreshState();
+      message.success(`已保存到《${anime.title}》：张数 ${value} 张/秒`);
+      setPendingSave(null);
+    } catch (e) {
+      message.error('保存失败：' + (e instanceof Error ? e.message : '未知错误'));
+    } finally {
+      setSavingRecord(false);
+    }
   };
 
   // ── 渲染 ──
@@ -434,7 +436,7 @@ const FrameStatsModal: React.FC<FrameStatsModalProps> = ({ open, onClose }) => {
                   {saved ? (
                     <Tag color="green">已归档</Tag>
                   ) : best && best.score >= 0.9 ? (
-                    <Button size="small" type="primary" onClick={() => { void handleQuickSave(record, best.anime); }}>
+                    <Button size="small" type="primary" onClick={() => handleQuickSave(record, best.anime)}>
                       存到《{best.anime.title}》
                     </Button>
                   ) : (
@@ -556,7 +558,41 @@ const FrameStatsModal: React.FC<FrameStatsModalProps> = ({ open, onClose }) => {
             <code> cel_counter_records.json </code>（数组，含 name / avg_fps_filtered / duration_sec / total_filtered_cels）
             这样的文件，就能直接接进来；整季报告目录同理。文件位置和程序路径都在这里配。
           </Typography.Paragraph>
+          <Typography.Paragraph type="secondary" style={{ fontSize: 12 }}>
+            没装计数器的话，可以从{' '}
+            <a href="https://github.com/Re02VClife/ZSJC" target="_blank" rel="noreferrer">
+              动画作画张数计数器（ZSJC）
+            </a>
+            {' '}的 Releases 下载（完整版 / 轻量版解压即用，无需 Python）。
+          </Typography.Paragraph>
         </div>
+      </Modal>
+
+      {/* 扫描页「存到匹配番剧」的确认（受控 Modal，跟随主题） */}
+      <Modal
+        title="把这条检测记录存进番剧？"
+        open={Boolean(pendingSave)}
+        onCancel={() => setPendingSave(null)}
+        onOk={() => { void confirmQuickSave(); }}
+        confirmLoading={savingRecord}
+        okText="保存并写入"
+        cancelText="取消"
+        width={460}
+        destroyOnHidden
+      >
+        {pendingSave && (
+          <div style={{ fontSize: 13, lineHeight: 1.9 }}>
+            番剧：《{pendingSave.anime.title}》<br />
+            张数：
+            <span style={{ color: 'var(--text-muted)' }}>{fmtCels(pendingSave.anime.frameCount)}</span>
+            {' → '}
+            <b style={{ color: 'var(--brand-primary)' }}>{frameCountFromRecord(pendingSave.record)} 张/秒</b>
+            <br />
+            <span style={{ color: 'var(--text-muted)', fontSize: 12 }}>
+              会保存完整检测记录（{pendingSave.record.name}），并把张数写回 Excel（写前自动留快照）。
+            </span>
+          </div>
+        )}
       </Modal>
     </>
   );
