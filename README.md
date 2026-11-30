@@ -217,10 +217,21 @@ localStorage / IndexedDB ←→ storage-service ←→ Context(reducer) ←→ U
 
 ## 快速开始
 
-### 环境要求
+### 普通用户（装好就能用）
 
-- Node.js >= 18
-- npm >= 9
+到 [Releases](https://github.com/Re02VClife/AnimeDiary/releases) 下载最新的
+`AnimeDiary-Setup-<版本>.exe` 安装。首次启动会在「文档/AnimeDiary」建一份空白
+`番评分.xlsx`，已有的表直接放进去即可。
+
+- 升级：只改前端 / `server/` 的版本走**热更新**（重启两次生效）；改了 `plugins/`、
+  依赖或 `electron/` 的版本必须重装
+- 「拉片分析 / AI 影评」是插件模块，**只有安装包里有**，热更新包不含 `plugins/`
+- 可选依赖（FFmpeg / AI 网关 / MOSS ASR / Music Evidence Engine）缺了只会降级，
+  见[可选扩展](#可选扩展)
+
+### 开发
+
+环境要求：Node.js >= 18、npm >= 9。
 
 ### 安装与启动
 
@@ -308,18 +319,21 @@ AI 触发的写操作会在来源里标成 `AI`，方便审计。
 只改 React 代码 / 样式时**不用重新安装**：
 
 ```bash
-node .review/bump-version.js 1.0.49   # 或手动改 package.json 的 version（必须变！）
-npx vite build                        # 先构建前端
+# 版本号必须变（改 package.json 的 version），否则应用认为已是最新、不会下载
+npx vite build                        # 先构建前端（同时写入 version.json）
 npm run update:pack                   # 再打包，产出 release/web-update/{zip, latest.json}
 ```
 
-把 `release/web-update/` 里的两个文件放进「更新源」目录，客户端启动后自动检查并下载，**重启后生效**。
+发布时把 `AnimeDiary-web-<v>.zip` 与 `latest.json` 作为资产传进对应的 GitHub Release，
+客户端启动后从 `https://github.com/Re02VClife/AnimeDiary/releases/latest/download/`
+拉 `latest.json`，下载完**重启后生效**。
 
 > ⚠️ `npm run update:pack` **只做 `build:api` + 打包，不做前端构建** ——
 > 顺序反了会把旧 dist 打进 zip，现象是"更新下载成功但版本没变"。
 
-更新源可以是**一个本地文件夹**（最省事，不需要任何服务器），也可以是 HTTP 静态目录。
-配置在 `%APPDATA%/anime-diary/update-config.json`（注意目录名是 `anime-diary`）：
+更新源不必是 GitHub：任何 HTTP 静态目录、局域网共享、网盘直链，甚至**一个本地文件夹**都行
+（目录里只要有 `AnimeDiary-web-<v>.zip` 与 `latest.json`）。改这里：
+`%APPDATA%/anime-diary/update-config.json`（注意目录名是 `anime-diary`）：
 
 ```json
 { "updateUrl": "E:\\AnimeDiary-updates", "autoCheck": true }
@@ -422,4 +436,9 @@ AI 需要配置一个 LLM 接口，任何 OpenAI 兼容协议的服务都行（D
 
 ## License
 
-MIT
+[MIT](LICENSE) © 2026 Re02VClife
+
+第三方组件与服务各自遵循其许可：Electron / Chromium（MIT / BSD）、
+Ant Design（MIT）、ECharts（Apache-2.0）、`dsh-video-storyboard`（见其 npm 包）、
+MOSS-Transcribe-Diarize 与 Music Evidence Engine（各自上游仓库）。
+Bangumi / AniList / QQ 音乐的接口数据版权归各平台所有，本程序只做本机内的个人记录与展示。

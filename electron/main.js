@@ -185,8 +185,10 @@ function loadUpdateConfig() {
   const fallback = {
     _说明:
       '更新源可以是一个本地文件夹（把 AnimeDiary-web-x.y.z.zip 与 latest.json 放进去即可），' +
-      '也可以是 HTTP 静态目录（自建服务 / 局域网共享 / 网盘直链）。autoCheck=false 可关闭启动时自动检查。',
-    updateUrl: 'E:\\AnimeDiary-updates',
+      '也可以是 HTTP 静态目录（自建服务 / 局域网共享 / 网盘直链）。默认指向 GitHub Releases 的' +
+      '「最新版本」直链目录，每次发版会把 latest.json 与更新包一起作为 release 资产上传。' +
+      '国内直连 github.com 不稳时，把这里换成自己的镜像目录或本地文件夹即可；autoCheck=false 可关闭启动时自动检查。',
+    updateUrl: 'https://github.com/Re02VClife/AnimeDiary/releases/latest/download',
     autoCheck: true,
   };
   try {

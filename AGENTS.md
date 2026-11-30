@@ -1,9 +1,11 @@
 # AGENTS.md
 
 > 面向在本仓库工作的 AI 编码代理。取代旧 `CLAUDE.md`。
-> 最后核对：2026-11-26 · v1.3.61。细节见 `README.md` / `HANDOVER.md` / `AI.md`。
+> 最后核对：2026-11-30 · v1.3.62。细节见 `README.md` / `HANDOVER.md` / `AI.md`。
 > **注意：从 1.3.36 起热更新分发不了插件功能**（`plugins/` 和 `dsh-video-storyboard` 不在
 > 热更新 zip 里），改了 `plugins/` 必须覆盖整个程序目录，见 `HANDOVER.md` §0.2。
+> **热更新源默认是 GitHub Releases 的 latest 直链**，每个 release 必须同时上传
+> `AnimeDiary-web-<v>.zip` 与 `latest.json`，否则新装用户更新会 404。
 
 ## 项目
 
@@ -149,11 +151,12 @@ git -c http.proxy=http://127.0.0.1:7897 -c https.proxy=http://127.0.0.1:7897 pus
 **2. 打热更新包并推到桌面端更新源**（版本号必须变，否则应用认为已是最新、不会下载）：
 
 ```bash
-node .review/bump-version.js <新版本号>   # 只是改 package.json 的 version；手改也一样
+# .review/bump-version.js 已随本地工具目录一起没了：直接改 package.json 的 version
 npx vite build                            # update:pack 不构建前端，必须先跑，否则打进去的是旧 dist
 npm run update:pack                       # → release/web-update/AnimeDiary-web-<v>.zip + latest.json
-Copy-Item release\web-update\*.zip E:\AnimeDiary-updates\ -Force
+Copy-Item release\web-update\*.zip E:\AnimeDiary-updates\ -Force      # 本机更新源
 Copy-Item release\web-update\latest.json E:\AnimeDiary-updates\ -Force
+# 对外发布：把 zip 与 latest.json 也传进对应 GitHub Release（默认更新源就是 releases/latest/download）
 ```
 
 桌面端要**启动两次**才生效：第一遍下载、第二遍才跑新版本；重启前先确认 `AnimeDiary` 进程数为 0，

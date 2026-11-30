@@ -1,6 +1,6 @@
 # AnimeDiary 进度与交接
 
-> 最后更新：**2026-11-26** · 当前版本 **1.3.61**
+> 最后更新：**2026-11-30** · 当前版本 **1.3.62**
 >
 > ⚠️ **从 1.3.36 起热更新不够用了**：新增的「拉片分析 / AI 影评」插件带 `plugins/`
 > 和 `dsh-video-storyboard` 依赖，**热更新 zip 里没有这些**。每次升级必须覆盖整个
@@ -415,7 +415,7 @@ token：**输入 18,489 / 输出 8,344（含思维链 6,596）/ 共 26,833**。
 | 图片 | 同目录 `images\{番剧名}\` |
 | 备份 | 同目录 `backups\`（滚动快照，当前 16 个） |
 | 安装位置 | `E:\AnimeDiary\AnimeDiary.exe` —— **绿色版目录**（无注册表卸载项），升级靠覆盖 |
-| 热更新源 | `E:\AnimeDiary-updates`（硬编码在 `electron/main.js:77`）；**但插件功能热更新分发不了**，见 §0.2 |
+| 热更新源 | 默认 `https://github.com/Re02VClife/AnimeDiary/releases/latest/download`（`electron/main.js` 的 fallback），本机在 `%APPDATA%/anime-diary/update-config.json` 里覆盖成 `E:\AnimeDiary-updates`；**但插件功能热更新分发不了**，见 §0.2 |
 | 内置 API | 固定端口 **51730** |
 | 插件 | `plugins/watch-analysis/`（拉片 + AI 影评），自带 ESM worker 子进程 |
 | 开发 | `npm run dev:web`（浏览器 5173） / `npm run dev`（Electron） |
@@ -444,15 +444,18 @@ npx vitest run      # 994 通过 / 66 个文件（另有 6 个跳过：需 AI_LI
 
 ```bash
 # 1. 改版本号（就是改 package.json 的 version；vite build 会据此生成 version.json）
-node .review/bump-version.js 1.0.44
+#    .review/bump-version.js 已随本地工具目录一起没了，直接改 JSON —— 版本必须变，否则客户端不下载
 
 # 2. 构建 + 打包
 npx vite build
 npm run update:pack          # 产出 release/web-update/AnimeDiary-web-<v>.zip + latest.json
 
-# 3. 部署到更新源
-Copy-Item release\web-update\AnimeDiary-web-1.0.44.zip E:\AnimeDiary-updates\ -Force
+# 3. 部署到更新源（二选一）
+#    a) 本机自用：拷进本地更新源目录
+Copy-Item release\web-update\AnimeDiary-web-<v>.zip E:\AnimeDiary-updates\ -Force
 Copy-Item release\web-update\latest.json              E:\AnimeDiary-updates\ -Force
+#    b) 对外发布：把 zip 与 latest.json 作为 release 资产上传（见下）。
+#       客户端默认源 = https://github.com/Re02VClife/AnimeDiary/releases/latest/download/
 
 # 4. 重启应用两次：第一次下载更新，第二次才真正跑新版本
 Get-Process AnimeDiary | Stop-Process -Force
@@ -461,26 +464,39 @@ Start-Sleep 22; Get-Process AnimeDiary | Stop-Process -Force
 Start-Process 'E:\AnimeDiary\AnimeDiary.exe' -ArgumentList '--remote-debugging-port=9222'   # 第二遍：运行
 ```
 
+> 更新源默认指向 GitHub Releases 的「最新版本」直链目录：`latest.json` 在
+> `<默认源>/latest.json`，更新包按其里的 `url` 相对名拼成 `<默认源>/<zip>`。
+> 所以**每个 release 都必须同时上传 `latest.json` 和 zip**，否则新装用户热更新会 404。
+> 国内直连 GitHub 不稳时，用户可在「设置 → 关于」或 `update-config.json` 里换成镜像 / 本地文件夹。
+
 **关键点**
 
 - **版本号必须变**，否则 `latest.json` 版本相同，应用认为"已是最新"不会下载。
 - `--remote-debugging-port=9222` 只在需要 CDP 验证时加；不带也能正常跑。
 - `.review/` 是本地工具目录（**已 gitignore**），新环境里没有 `bump-version.js` / `cdp.js`。
-  前者只是把 `package.json` 的 `version` 改掉（用 Node 写以保留 UTF-8），手动改也一样。
 
 **GitHub 发布**（1.3.6 起，安装包也挂到 Releases）：本机直连 github.com / api.github.com 会被 TLS 重置，
-必须走 Clash 代理 `127.0.0.1:7897`：
+必须走 Clash 代理 `127.0.0.1:7897`，curl 不加 `--ssl-no-revoke` 会因吊销检查离线报 `CRYPT_E_REVOCATION_OFFLINE`：
 
 ```powershell
 git -c http.proxy=http://127.0.0.1:7897 -c https.proxy=http://127.0.0.1:7897 push origin master
-# 上传 release 资产用 curl：不加 --ssl-no-revoke 会因吊销检查离线报 CRYPT_E_REVOCATION_OFFLINE
-curl.exe --ssl-no-revoke -x http://127.0.0.1:7897 -X POST -H "Authorization: Bearer <token>" `
-  -H "Content-Type: application/octet-stream" --data-binary "@release\AnimeDiary-Setup-1.3.6.exe" `
-  "https://uploads.github.com/repos/Re02VClife/AnimeDiary/releases/<id>/assets?name=AnimeDiary-Setup-1.3.6.exe"
+
+# 取 token（Windows 凭据管理器；不要打印到终端）
+$tok = ("protocol=https`nhost=github.com`n`n" | git credential fill) -replace '(?s).*password=', '' -replace "`n.*", ''
+
+# 1) 建 release（target_commitish=master 会自动建 tag）
+curl.exe --ssl-no-revoke -x http://127.0.0.1:7897 -X POST `
+  -H "Authorization: Bearer $tok" -H "Accept: application/vnd.github+json" `
+  -d '{"tag_name":"v1.3.62","name":"AnimeDiary 1.3.62","target_commitish":"master","body":"..."}' `
+  "https://api.github.com/repos/Re02VClife/AnimeDiary/releases"
+
+# 2) 传资产（安装包 / 热更新 zip / latest.json 三个都要）
+curl.exe --ssl-no-revoke -x http://127.0.0.1:7897 -X POST -H "Authorization: Bearer $tok" `
+  -H "Content-Type: application/octet-stream" --data-binary "@release\AnimeDiary-Setup-1.3.62.exe" `
+  "https://uploads.github.com/repos/Re02VClife/AnimeDiary/releases/<id>/assets?name=AnimeDiary-Setup-1.3.62.exe"
 ```
 
-token 在 Windows 凭据管理器里（`git credential fill` 可取）。GitHub API 创建 release 时
-`target_commitish=master` 会自动建 tag；删旧 release 不会删 tag。
+删旧 release 不会删 tag。GitHub 的 `releases/latest` 只指向最新一个非 draft / 非 prerelease。
 
 **验证方式**：用 CDP 挂到跑起来的页面读 DOM，比截图可靠（Electron 的 GPU 合成窗口截图有时是空白）：
 
