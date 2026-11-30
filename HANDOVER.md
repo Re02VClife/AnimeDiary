@@ -424,7 +424,7 @@ token：**输入 18,489 / 输出 8,344（含思维链 6,596）/ 共 26,833**。
 
 ```bash
 npx tsc --noEmit    # 唯一类型检查（注意：不覆盖 plugins/*.mjs，那些用 node --check）
-npx vitest run      # 994 通过 / 66 个文件（另有 6 个跳过：需 AI_LIVE=1 才跑）
+npx vitest run      # 1093 通过 / 72 个文件（6 个跳过：需 AI_LIVE=1 才跑）
 ```
 
 ---
@@ -1058,7 +1058,7 @@ atrim + concat 拼够 35 秒 → audio/{角色名}/voice.mp3
 
 ```bash
 npx tsc --noEmit                 # 类型（不含 plugins/*.mjs，见 5.9）
-npx vitest run                   # 单测（当前 1095；完整数字以实际输出为准）
+npx vitest run                   # 单测（当前 1093 通过 / 1099；完整数字以实际输出为准）
 npm run build:api                # server/ 的语法检查 + 打包
 node .review/check-poster.js     # 抽查 Excel 的 posterUrl
 node .review/check-category.js   # 看 category 的派生结果

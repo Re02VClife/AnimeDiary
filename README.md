@@ -170,7 +170,7 @@
 | 桌面壳 | Electron 33 |
 | 数据存储 | Excel (.xlsx) + localStorage + IndexedDB |
 | 外部 API | Bangumi、AniList、LLM（DeepSeek / OpenAI 兼容协议） |
-| 测试 | Vitest（1095 用例） |
+| 测试 | Vitest（1093 通过 / 1099 用例，另有 6 个需 `AI_LIVE=1` 跳过） |
 
 ---
 
