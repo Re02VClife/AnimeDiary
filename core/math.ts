@@ -68,26 +68,3 @@ export function fmt2(n: number | undefined | null, empty = ''): string {
   if (typeof n !== 'number' || !Number.isFinite(n)) return empty;
   return String(round2(n));
 }
-
-/**
- * 按加权维度计算总评
- * @param scores 维度分数字典 { dimensionKey: score }
- * @param dimensions 维度定义列表（含 key 和 weight），排除 overall
- * @returns 加权总分，无有效分数时返回 0
- */
-export function calcOverall(
-  scores: Record<string, number>,
-  dimensions: { key: string; weight: number }[],
-): number {
-  let total = 0;
-  let totalWeight = 0;
-  for (const dim of dimensions) {
-    if (dim.key === 'overall') continue;
-    const s = scores[dim.key] ?? 0;
-    if (s > 0) {
-      total += s * dim.weight;
-      totalWeight += dim.weight;
-    }
-  }
-  return totalWeight > 0 ? round2(total / totalWeight) : 0;
-}

@@ -6,7 +6,7 @@ import { useState, useEffect, useRef } from 'react';
 import { Modal, Button, Spin, message } from 'antd';
 import { LeftOutlined, CheckOutlined, ClearOutlined } from '@ant-design/icons';
 import type { ImageEntry } from '../types';
-import { loadImages, saveImage } from '../services/imageService';
+import { loadImages, saveImage } from '../../features/image-management/image-service';
 
 interface WorkImagePickerProps {
   /** 已绑定的作品名列表 */

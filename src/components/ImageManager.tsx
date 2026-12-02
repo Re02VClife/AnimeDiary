@@ -8,7 +8,7 @@ import { Modal, Button, Image, Space, message, Popconfirm } from 'antd';
 import { PlusOutlined, DeleteOutlined, PushpinOutlined, CameraOutlined, PictureOutlined } from '@ant-design/icons';
 import type { AnimeEntry, ImageEntry } from '../types';
 import { CHARACTER_TEMPLATE_ID } from '../types';
-import { loadImages, saveImage, deleteImage } from '../services/imageService';
+import { loadImages, saveImage, deleteImage } from '../../features/image-management/image-service';
 import ScreenCapture from './ScreenCapture';
 import WorkImagePicker from './WorkImagePicker';
 

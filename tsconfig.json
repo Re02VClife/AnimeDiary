@@ -15,12 +15,7 @@
     "noUnusedLocals": false,
     "noUnusedParameters": false,
     "noFallthroughCasesInSwitch": true,
-    "forceConsistentCasingInFileNames": true,
-    "baseUrl": ".",
-    "paths": {
-      "@core/*": ["core/*"],
-      "@features/*": ["features/*"]
-    }
+    "forceConsistentCasingInFileNames": true
   },
   "include": ["src", "core", "features", "context", "tests", "server", "plugins"]
 }

@@ -2,7 +2,7 @@
  * core/math 单元测试
  */
 import { describe, it, expect } from 'vitest';
-import { cosineSimilarity, jaccardSimilarity, jaccardArrays, calcOverall, round2, formatScore, fmt2 } from '../../core/math';
+import { cosineSimilarity, jaccardSimilarity, jaccardArrays, round2, formatScore, fmt2 } from '../../core/math';
 
 describe('cosineSimilarity', () => {
   it('相同向量返回 1', () => {
@@ -58,39 +58,6 @@ describe('jaccardArrays', () => {
   it('包含重复元素的数组正确去重', () => {
     // 去重后都是 ['a', 'b'] → Jaccard = 1
     expect(jaccardArrays(['a', 'b', 'a'], ['a', 'b', 'b'])).toBe(1);
-  });
-});
-
-describe('calcOverall', () => {
-  const dims = [
-    { key: 'audio', weight: 0.12 },
-    { key: 'plot', weight: 0.20 },
-    { key: 'vibe', weight: 0.05 },
-    { key: 'overall', weight: 0 }, // 应被跳过
-  ];
-
-  it('全部有分数时计算加权平均（结果收敛到两位小数）', () => {
-    const scores = { audio: 9, plot: 8, vibe: 10 };
-    // (9*0.12 + 8*0.20 + 10*0.05) / (0.12+0.20+0.05) = 3.18/0.37 ≈ 8.5946 → 8.59
-    const result = calcOverall(scores, dims);
-    expect(result).toBeCloseTo(8.59, 5);
-  });
-
-  it('部分无分数时仅计算有分数的维度', () => {
-    const scores = { audio: 10, vibe: 6 };
-    // (10*0.12 + 6*0.05) / 0.17 = 1.5/0.17 ≈ 8.8235 → 8.82
-    const result = calcOverall(scores, dims);
-    expect(result).toBeCloseTo(8.82, 5);
-  });
-
-  it('全部无分数返回 0', () => {
-    expect(calcOverall({}, dims)).toBe(0);
-  });
-
-  it('跳过 overall 维度', () => {
-    const scores = { audio: 8, overall: 999 };
-    // (8*0.12) / 0.12 = 8
-    expect(calcOverall(scores, dims)).toBeCloseTo(8, 5);
   });
 });
 

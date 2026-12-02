@@ -1,6 +1,8 @@
 # AI 分析模块 — 架构与维护说明
 
-> 更新：2026-11（重做版）。旧版文档指向的 `src/services/ai*.ts`、`src/components/AISettings.tsx`、`src/components/TasteReportModal.tsx` **已删除**（是同一功能的死副本，改它们不会生效）。
+> 更新：2026-12（重做版）。旧版文档指向的 `src/services/ai*.ts`、`src/components/AISettings.tsx`、
+> `src/components/TasteReportModal.tsx` **已删除**（是同一功能的死副本，改它们不会生效）。
+> 项目整体结构见 [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md)。
 
 一句话原则：**本地算数，模型说话；所有模型调用都走本地网关。**
 
@@ -157,8 +159,9 @@ registry 是**薄包装**：底层 6 个函数的签名与实现没动，`live.t
 - **和只读 skill 分开**：skill（analysis）与 app tool（application）各一张注册表，
   工具名用 `app_` 前缀区分，`runChatAgent({ appTools })` 合并进同一轮工具调用。
 
-当前工具：`app_anime_list` / `app_anime_get` / `app_tag_stats`（只读），
-`app_anime_update` / `app_tag_add` / `app_tag_remove`（写，单条）。批量仍走独立流程。
+当前工具分三组：`app_anime_*`、`app_tag_*`（只读 + 单条写）与 `app_music_*`（匹配 / 搜索 /
+绑定）。完整清单、参数与错误码见 [`docs/AI-OPERATIONS.md`](docs/AI-OPERATIONS.md) §3。
+批量操作仍走独立流程（见下文），不进对话。
 
 ## 七、对话窗口与会话
 

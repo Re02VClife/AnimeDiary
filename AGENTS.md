@@ -1,9 +1,10 @@
 # AGENTS.md
 
 > 面向在本仓库工作的 AI 编码代理。取代旧 `CLAUDE.md`。
-> 最后核对：2026-11-30 · v1.3.62。细节见 `README.md` / `HANDOVER.md` / `AI.md`。
+> 最后核对：2026-12-03 · v1.3.62。
+> 细节见 `docs/ARCHITECTURE.md`（结构唯一事实来源）/ `README.md` / `HANDOVER.md` / `AI.md`。
 > **注意：从 1.3.36 起热更新分发不了插件功能**（`plugins/` 和 `dsh-video-storyboard` 不在
-> 热更新 zip 里），改了 `plugins/` 必须覆盖整个程序目录，见 `HANDOVER.md` §0.2。
+> 热更新 zip 里），改了 `plugins/` 必须覆盖整个程序目录，见 `HANDOVER.md` §2.3。
 > **热更新源默认是 GitHub Releases 的 latest 直链**，每个 release 必须同时上传
 > `AnimeDiary-web-<v>.zip` 与 `latest.json`，否则新装用户更新会 404。
 
@@ -37,13 +38,14 @@ server/     /api 路由与网络/文件逻辑（dev 与生产共用）
 plugins/    自包含插件：watch-analysis（拉片分析，Port/Adapter 分层，见下）
 features/   业务模块：anime-data、ai-analysis、ranking、search-add、
             image-management、character-*、media-complete、watch-calendar、music 等
-src/        组件、主题、类型、services；src/features/ 另有 bangumi-sync 等后加模块
+src/        组件、主题、类型；src/features/ 另有 bangumi-sync 等后加模块
 context/    AnimeContext（useReducer 全局状态）
-core/       纯函数（总评、数学、颜色、日期、语音片段、音乐链接解析）
-tests/      Vitest；specs/ 旧需求快照；docs/ 截图
+core/       纯函数（总评、数学、日期、语音片段、音乐/本地库 key）
+tests/      Vitest；docs/ 下有架构说明、AI 操作手册与截图
 ```
 
-**`features/` 与 `src/features/` 并存**，新增模块按现有引用位置放。
+**`features/` 与 `src/features/` 并存**：新模块优先放顶层 `features/`；已有模块保持原位，
+不要为整齐做全量搬迁。目录职责与单一入口清单见 `docs/ARCHITECTURE.md`。
 
 **插件边界**：`plugins/watch-analysis/` 是自包含插件，主应用只在 `server/api-routes.ts`
 接触它一处（`registerWatchRoutes` + 注入 `resolveLocalFile`）。插件内部
@@ -52,8 +54,8 @@ tests/      Vitest；specs/ 旧需求快照；docs/ 截图
 换切镜/字幕/动感/配乐引擎 = 只加一个 adapter，pipeline 不动。
 它的 worker 是独立 ESM 子进程（`runtime/worker.mjs`），因为 `dsh-video-storyboard` 是纯 ESM
 而主进程是 CJS bundle，且解码一集会吃满 CPU。打包靠 `asarUnpack`（子进程读不到 asar 内文件）。
-台词来源：同目录字幕文件优先（快且准）；没有字幕时可选 **MOSS 本地 ASR**
-（`adapters/transcript-moss.mjs`，需 conda env + 1.7GB 权重，一集 24 分钟约 10 分钟）——
+台词来源：内嵌字幕轨优先，其次同目录字幕文件（快且准）；没有字幕时可选 **MOSS 本地 ASR**
+（`adapters/transcript-moss.mjs`，需 conda env + 1.7GB 权重，按 180 秒分段，一集 24 分钟约 4–5 分钟）——
 **默认不跑**，必须在面板上显式选「语音识别」。
 
 
@@ -99,7 +101,7 @@ QQ 音乐 ←→ /api/music/* ←→ server/music-qq.ts ←→ core/music-links.
   `EDITABLE_COLS`；原子写 + 写前快照。新增用 `appendAnimeEntry`，已有用 `updateAnimeEntry`。
 - 公式列 C/D/J/U/Y 不写；D 列由 `rebuildOverallColumn` 专门重建。
 - 不要写 `data:` URL 或 `cover-nobg.preview.*`（单元格上限 / 文件 404）。
-- **总评唯一入口**：`core/overall.ts`。`core/math.ts` 的同名旧函数仅测试引用。
+- **总评唯一入口**：`core/overall.ts`（`core/math.ts` 里的旧同名函数已删除）。
   `sortByDim === 'overall'` 时不能用 `rankByDimension()`。
 - 模板存 `anime_diary_templates`，当前模板 `anime_diary_active_template`；
   `TEMPLATE_JSON` 是 **42/AQ**（19/T 是历史误用列，禁写）。
@@ -173,12 +175,13 @@ Copy-Item release\web-update\latest.json E:\AnimeDiary-updates\ -Force
 > Remove-Item "$env:APPDATA\anime-diary\web-update" -Recurse -Force   # 否则仍加载旧 dist
 > ```
 >
-> 细节见 `HANDOVER.md` §0.2。
+> 细节见 `HANDOVER.md` §2.3。
 
 ## 维护
 
 改动后自检并更新本文，同步头部日期/版本：模块或目录变化、数据流或 Excel 约束变化、
-文档与实际不符、命令/端口/版本变化。只写长期有效的约定，细节留给 README / HANDOVER / AI.md。
+文档与实际不符、命令/端口/版本变化。只写长期有效的约定，细节留给
+`docs/ARCHITECTURE.md` / README / HANDOVER / AI.md。
 
 
 

@@ -1,6 +1,6 @@
 """UI 快照（多状态）：首页 / 卡片 hover / 详情 / 滚动 / 侧栏 / 批量 / 空状态 / 浅色。
 
-用法：python scripts/ui-snapshot-full.py [url] [输出目录]
+用法：python scripts/ui-snapshot.py [url] [输出目录]
 """
 import sys
 from pathlib import Path

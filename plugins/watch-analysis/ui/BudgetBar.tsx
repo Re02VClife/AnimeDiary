@@ -2,7 +2,7 @@
  * ui/BudgetBar — 一集拉片分析的 token 预算条
  *
  * 数据只有一个来源：落盘报告里的 `report.budget`（core/types.ts 的 BudgetLedger）。
- * 逐个字段的语义沿 core/budget.ts：
+ * 字段语义：
  *   - `spent` 已结算，`reserved` 是已预占未结算，两者都可能让预算见底；
  *   - `byKind` 是**按调用类型**的已结算量（看图 / 写报告 / 台词…），UI 拿它画占比；
  *   - `exhausted` 由服务端算好，UI 不自己造熔断语义 —— 只在展示时补一个

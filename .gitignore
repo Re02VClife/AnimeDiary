@@ -36,7 +36,9 @@ music-login.json
 .env.*.local
 
 # ── Claude / AI 工具 ──
+# 本机的 agent 技能目录（Matt Pocock skills 等），属于个人环境，不随仓库分发
 .claude/
+.agents/
 CLAUDE.md
 
 # ── 系统文件 ──

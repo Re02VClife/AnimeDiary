@@ -11,7 +11,7 @@ import {
   CloseOutlined, PauseCircleOutlined, PlayCircleOutlined,
   HighlightOutlined,
 } from '@ant-design/icons';
-import { saveImage } from '../services/imageService';
+import { saveImage } from '../../features/image-management/image-service';
 import type { ImageEntry } from '../types';
 import './ScreenCapture.css';
 

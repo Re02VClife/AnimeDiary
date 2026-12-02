@@ -8,7 +8,7 @@ import { DEFAULT_DIMENSIONS, DIMENSION_LABEL_MAP, CATEGORY_CONFIG, DEFAULT_FIELD
 import { getTemplate, getTemplateDimensions, loadTemplates, updateTemplate, parsePosterFocus } from '../../features/anime-data/template-service';
 import type { TemplateFieldConfig } from '../types';
 import { fetchPoster, savePosterUrlToExcel } from '../../features/anime-data/excel-service';
-import { loadImages, saveImage as saveImageToLocal } from '../services/imageService';
+import { loadImages, saveImage as saveImageToLocal } from '../../features/image-management/image-service';
 import { addToPosterBlacklist, loadPosterBlacklist, savePosterOverride, loadPosterPositions, savePosterPosition } from '../../features/anime-data/storage-service';
 import { formatReleaseDateCn, parseReleaseDate } from '../../core/date';
 import { round2, formatScore, fmt2 } from '../../core/math';

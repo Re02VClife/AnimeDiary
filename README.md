@@ -170,43 +170,40 @@
 | 桌面壳 | Electron 33 |
 | 数据存储 | Excel (.xlsx) + localStorage + IndexedDB |
 | 外部 API | Bangumi、AniList、LLM（DeepSeek / OpenAI 兼容协议） |
-| 测试 | Vitest（1093 通过 / 1099 用例，另有 6 个需 `AI_LIVE=1` 跳过） |
+| 测试 | Vitest（1064 通过 / 1070 用例，另有 6 个需 `AI_LIVE=1` 跳过） |
 
 ---
 
 ## 架构
 
-按**单点职责**分层：
+按**单层职责**分层。目录职责、依赖方向、单一入口清单、新增功能该放哪，
+都在 [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) —— 那里是结构的唯一事实来源。
 
+```text
+core/        纯函数：总评、数学、日期、语音片段、音乐/本地库的 key 规则……
+features/    业务模块（11 个）：anime-data、ai-analysis、ranking、music、
+             character-complete、character-voice、image-management
+src/         应用层：components/（24 个组件）、theme/、types/、features/（5 个后加模块）
+context/     AnimeContext：useReducer 全局状态
+server/      /api 路由与网络/文件逻辑（dev 与打包后共用同一份）
+electron/    主进程 + preload + 本地服务 + 热更新
+plugins/     watch-analysis：拉片分析 + AI 影评（自包含，Port/Adapter 分层）
+tests/       Vitest
 ```
-AnimeDiary/
-├── core/                 纯工具函数（数学 / 颜色 / 文本 / 日期 / 角色解析）
-├── features/             业务模块，每块独立
-│   ├── ai-analysis/      AI 分析套件（8 个 Skill）
-│   ├── anime-data/       数据持久层：Excel 读写 / 模板 / 导出导入 / D 列重建
-│   ├── anime-detail/     ScoreSlider 评分滑块
-│   ├── bangumi-sync/     Bangumi 账号绑定 / 条目匹配 / 评分上传
-│   ├── character-complete/  角色补全 + 角色卡合并
-│   ├── frame-stats/      张数检测对接（统计面板 / 记录选择 / 计数器路径）
-│   ├── image-management/ 海报 / 截图 / 去白底
-│   ├── media-complete/   数据补全面板
-│   ├── ranking/          百分位排名
-│   ├── search-add/       Bangumi / AniList 搜索入库
-│   └── watch-calendar/   追番时间轴
-├── context/              React Context + useReducer 全局状态
-├── electron/             主进程 + 预加载 + 本地服务 + 热更新 + 数据初始化
-├── server/               /api 路由（开发与打包后共用同一份实现）
-├── src/                  应用层（组件 + 主题 + 类型）
-└── tests/                Vitest 单元 / 集成测试
-```
+
+**分层规则**：`core` 不依赖任何上层；`server` 不认识 React；`features` 不 import
+`src/components`；插件与主应用只有 `server/api-routes.ts` 一处耦合。
 
 **数据流**：
 
-```
-Excel(.xlsx) ←→ /api 中间件 ←→ excel-service ←→ Context(reducer) ←→ UI
-localStorage / IndexedDB ←→ storage-service ←→ Context(reducer) ←→ UI
-外部 API(Bangumi / AniList / LLM) ←→ 各 service ←→ UI
-张数计数器(外部程序) ←→ /api/frame-stats/* ←→ frame-stats.json ←→ 张数统计面板 / 详情面板
+```text
+Excel(.xlsx) ⟷ /api/excel/* ⟷ excel-service ⟷ AnimeContext ⟷ UI
+localStorage / IndexedDB ⟷ storage-service ⟷ UI
+Bangumi / AniList / LLM ⟷ server/* ⟷ feature service ⟷ UI
+QQ 音乐 ⟷ /api/music/* ⟷ server/music-qq ⟷ core/music-links ⟷ features/music
+本地番剧库 ⟷ /api/local/* ⟷ server/local-library ⟷ src/features/local-library
+张数计数器(外部程序) ⟷ /api/frame-stats/* ⟷ server/frame-stats ⟷ src/features/frame-stats
+拉片插件 UI ⟷ /api/watch/* ⟷ plugins/server ⟷ worker 子进程 ⟷ adapters
 ```
 
 **为什么开发能跑、装上也一定能跑**：开发时 `/api/*` 由 Vite 插件提供，打包后由 Electron 主进程起一个
