@@ -32,6 +32,13 @@ interface MappedWindow {
 interface MappedResult {
   windows: MappedWindow[]
   engine: string
+  stems?: {
+    model?: string
+    ratios: Record<string, number>
+    vocals?: { present?: boolean; label?: string; ratio?: number }
+    instrumental?: Array<[number, number]>
+    blocks?: Array<{ from: number; to: number; ratios: Record<string, number> }>
+  }
   inferred?: {
     tags?: string[]
     tagScores?: Record<string, number>
@@ -86,6 +93,13 @@ const mapMeeTextOutput = meeModule.mapMeeTextOutput as (stdout: unknown) => {
   inferred: { tags?: string[]; tagScores?: Record<string, number>; impression?: string[] } | null
   hearingLimit: string
 }
+const mapMeeStems = meeModule.mapMeeStems as (raw: unknown) => {
+  model?: string
+  ratios: Record<string, number>
+  vocals?: { present?: boolean; label?: string; ratio?: number }
+  instrumental?: Array<[number, number]>
+  blocks?: Array<{ from: number; to: number; ratios: Record<string, number> }>
+} | null
 const mapMeeResult = meeModule.mapMeeResult as (
   parsed: unknown,
   opts?: { offset?: number; duration?: number },
@@ -214,6 +228,54 @@ describe('parseMeeImpression', () => {
   })
 })
 
+/** 2026-12-10 真实跑的 stems 块（12 秒音频，htdemucs） */
+const REAL_STEMS = {
+  available: true,
+  model: 'htdemucs',
+  mix_rms_db: -37.4,
+  elapsed_sec: 8.5,
+  stems: {
+    drums: { rms_db: -48.2, ratio: 0.0825 },
+    bass: { rms_db: -87, ratio: 0 },
+    other: { rms_db: -39.1, ratio: 0.6818 },
+    vocals: { rms_db: -45, ratio: 0.1753 },
+  },
+  vocals: { present: true, ratio: 0.1753, label: '有人声' },
+  block_db: {
+    drums: [{ start_sec: 0, end_sec: 12, db: -48.2 }],
+    bass: [{ start_sec: 0, end_sec: 12, db: -87.1 }],
+    other: [{ start_sec: 0, end_sec: 12, db: -39.1 }],
+    vocals: [{ start_sec: 0, end_sec: 12, db: -45 }],
+  },
+  instrumental: [{ start_sec: 65.2, end_sec: 108.7 }],
+}
+
+describe('mapMeeStems', () => {
+  it('各轨占比 + 人声判定 + 无人声区间 → 端口的 stems', () => {
+    const stems = mapMeeStems(REAL_STEMS)!
+    expect(stems.model).toBe('htdemucs')
+    expect(stems.ratios).toMatchObject({ other: 0.682, vocals: 0.175, bass: 0 })
+    expect(stems.vocals).toMatchObject({ present: true, label: '有人声' })
+    // 秒要取整（提示词里只到分钟粒度）
+    expect(stems.instrumental).toEqual([[65, 109]])
+  })
+
+  it('逐块从 dB 换算成占比：块内四轨和约等于 1，谁响谁占比高', () => {
+    const stems = mapMeeStems(REAL_STEMS)!
+    const block = stems.blocks![0]
+    expect(block).toMatchObject({ from: 0, to: 12 })
+    // other 最响（-39.1 dB）→ 占比最高；bass -87 dB → 几乎为 0
+    expect(block.ratios.other).toBeGreaterThan(0.6)
+    expect(block.ratios.vocals).toBeGreaterThan(0.1)
+    expect(block.ratios.bass).toBeLessThan(0.01)
+  })
+
+  it('没做分轨（available:false）时返回 null，不编造占比', () => {
+    expect(mapMeeStems({ available: false, reason: '分离组件未安装(demucs-onnx)' })).toBeNull()
+    expect(mapMeeStems(null)).toBeNull()
+  })
+})
+
 describe('mapMeeTextOutput', () => {
   it('标签 + 四维 → inferred；[听不到] 原样带出去当边界说明', () => {
     const mapped = mapMeeTextOutput(MEE_TEXT_OUTPUT)
@@ -332,6 +394,18 @@ describe('mapMeeResult', () => {
     const mapped = mapMeeResult(makeMeeJson())!
     expect(mapped.inferred).toBeUndefined()
     expect(mapped.notes?.some((note) => note.includes('YAMNet'))).toBe(true)
+  })
+
+  it('请求里带 --stems 时，分轨结果进 stems 并附一条分离误差提示', () => {
+    const mapped = mapMeeResult(makeMeeJson({ stems: REAL_STEMS }))!
+    expect(mapped.stems?.ratios.vocals).toBeCloseTo(0.175, 2)
+    expect(mapped.stems?.vocals?.label).toBe('有人声')
+    expect(mapped.notes?.some((note) => note.includes('Demucs'))).toBe(true)
+  })
+
+  it('没请求分轨时不出现 stems 字段（null ≠ 没有乐器）', () => {
+    const mapped = mapMeeResult(makeMeeJson())!
+    expect(mapped.stems).toBeUndefined()
   })
 })
 

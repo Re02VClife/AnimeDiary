@@ -690,6 +690,29 @@ export const WatchTab: FC<WatchTabProps> = ({ animeKey, episode, title, videoFil
             )}
           </div>
 
+          {/* 配乐分轨：很慢（0.7× 实时），单独一个开关，默认关 */}
+          {perf && (
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+              <Typography.Text style={mutedTextStyle}>配乐分轨</Typography.Text>
+              <Switch
+                size="small"
+                checked={perf.settings.musicStems}
+                onChange={(value) => void savePerf({ musicStems: value })}
+                disabled={perfSaving || !effectiveMusic}
+                aria-label="配乐分轨"
+              />
+              <Typography.Text style={mutedTextStyle}>
+                Demucs 拆人声/鼓/贝斯/其他：能判断"这段有没有人唱、是不是纯器乐"，
+                但 CPU 约 0.7× 实时 —— 一集 24 分钟多花 12–17 分钟
+              </Typography.Text>
+              {perfError && (
+                <Typography.Text style={{ ...mutedTextStyle, color: 'var(--color-warning)' }}>
+                  {perfError}
+                </Typography.Text>
+              )}
+            </div>
+          )}
+
           {/* 性能预留：抽帧 ffmpeg 的线程/并发 + worker 进程优先级 */}
           {perf && (
             <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>

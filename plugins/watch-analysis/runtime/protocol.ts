@@ -17,6 +17,7 @@ import type {
   DanmakuSummary,
   MusicAnalysisSummary,
   MusicEvidence,
+  MusicStems,
   Sheet,
   Shot,
   WatchPhase,
@@ -83,6 +84,13 @@ export interface WatchAnalyzeOptions {
    * 不是"好听不好听"的判断 —— 见 adapters/music-mee.mjs 的边界说明。
    */
   music?: 'auto' | 'off'
+  /**
+   * 分轨（Demucs）。来源是设置里的「配乐分轨」，**默认关**。
+   *
+   * 为什么默认关：CPU 上约 0.7× 实时 —— 24 分钟一集要 12–17 分钟，
+   * 而整条拉片链路本来只有几分钟。开了才有 `audio.stems`（各轨占比/人声判定/纯器乐区间）。
+   */
+  stems?: boolean
   /** 只分析这一段（秒） */
   from?: number
   to?: number
@@ -206,6 +214,8 @@ export interface WatchWorkerResult {
     summary?: MusicAnalysisSummary
     /** 整集推断标签（固定词表 + 四维查表，不是听感；见 `MusicEvidence.inferred`） */
     inferred?: MusicEvidence['inferred']
+    /** 分轨（设置里打开才跑）；没有 = 没做分轨，不是"没有乐器" */
+    stems?: MusicStems
     notes?: string[]
   }
   /** 各阶段实测耗时（秒） */

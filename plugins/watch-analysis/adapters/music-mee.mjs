@@ -43,6 +43,10 @@ const SAMPLE_RATE = 22050
 const MAX_WINDOWS = 40
 /** 段边界最多保留几条 */
 const MAX_BOUNDARIES = 12
+/** 无人声区间最多保留几段（给提示词够用就行） */
+const MAX_INSTRUMENTAL = 6
+/** 分轨的 16 秒块最多保留几块（24 分钟约 90 块，全给会吃掉几千 token） */
+const MAX_STEM_BLOCKS = 40
 
 function errorMessage(error) {
   return error instanceof Error ? error.message : String(error)
@@ -244,6 +248,83 @@ export function mapMeeTextOutput(stdout) {
   }
 }
 
+/* ── 分轨（Demucs）的映射 ── */
+
+/**
+ * MEE 的 `stems` 块 → 端口要的 `MusicStems`。
+ *
+ * 三件必须保住的事实：
+ *   - `ratios` 是**能量占比**，不是时长占比（能说"人声占 38% 能量"，不能说"38% 的时间在唱"）
+ *   - `vocals` 的档位是引擎按 0.05 / 0.001 切的（有人声 / 人声很轻 / 纯器乐），标签照抄
+ *   - `instrumental` 是分离结果的直接产物，串音会让区间偏短
+ */
+export function mapMeeStems(raw) {
+  if (!raw || raw.available !== true) return null
+  const stems = raw.stems && typeof raw.stems === 'object' ? raw.stems : {}
+  const ratios = {}
+  for (const [name, item] of Object.entries(stems)) {
+    const ratio = Number(item?.ratio)
+    if (Number.isFinite(ratio)) ratios[name] = Math.round(ratio * 1000) / 1000
+  }
+  if (Object.keys(ratios).length === 0) return null
+
+  const vocalsRaw = raw.vocals && typeof raw.vocals === 'object' ? raw.vocals : {}
+  const vocals = {
+    ...(typeof vocalsRaw.present === 'boolean' ? { present: vocalsRaw.present } : {}),
+    ...(typeof vocalsRaw.label === 'string' ? { label: vocalsRaw.label } : {}),
+    ...(Number.isFinite(Number(vocalsRaw.ratio))
+      ? { ratio: Math.round(Number(vocalsRaw.ratio) * 1000) / 1000 }
+      : {}),
+  }
+
+  const instrumental = Array.isArray(raw.instrumental)
+    ? raw.instrumental
+      .map((item) => [Number(item?.start_sec ?? item?.a), Number(item?.end_sec ?? item?.b)])
+      .filter(([start, end]) => Number.isFinite(start) && Number.isFinite(end) && end > start)
+      .map(([start, end]) => [Math.round(start), Math.round(end)])
+      .slice(0, MAX_INSTRUMENTAL)
+    : []
+
+  // block_db 是「每条轨一份 16 秒块列表」，换算成「每块里谁占多少」才有可比性。
+  const blockDb = raw.block_db && typeof raw.block_db === 'object' ? raw.block_db : {}
+  const names = Object.keys(blockDb).filter((name) => Array.isArray(blockDb[name]))
+  const blocks = []
+  if (names.length > 0) {
+    const count = Math.max(...names.map((name) => blockDb[name].length))
+    for (let index = 0; index < Math.min(count, MAX_STEM_BLOCKS); index += 1) {
+      const energyByName = {}
+      let total = 0
+      let from = NaN
+      let to = NaN
+      for (const name of names) {
+        const item = blockDb[name][index]
+        if (!item) continue
+        if (!Number.isFinite(from)) from = Number(item.start_sec)
+        if (!Number.isFinite(to)) to = Number(item.end_sec)
+        const db = Number(item.db)
+        if (!Number.isFinite(db)) continue
+        const energy = 10 ** (db / 10)
+        energyByName[name] = energy
+        total += energy
+      }
+      if (total <= 0 || !Number.isFinite(from) || !Number.isFinite(to) || to <= from) continue
+      const share = {}
+      for (const [name, energy] of Object.entries(energyByName)) {
+        share[name] = Math.round((energy / total) * 100) / 100
+      }
+      blocks.push({ from: Math.round(from), to: Math.round(to), ratios: share })
+    }
+  }
+
+  return {
+    ...(typeof raw.model === 'string' ? { model: raw.model } : {}),
+    ratios,
+    ...(Object.keys(vocals).length > 0 ? { vocals } : {}),
+    ...(instrumental.length > 0 ? { instrumental } : {}),
+    ...(blocks.length > 0 ? { blocks } : {}),
+  }
+}
+
 /** 把秒数夹到 [0, duration]；duration 无效时不夹 */
 function clampSeconds(value, duration) {
   const n = Number(value)
@@ -391,10 +472,19 @@ export function mapMeeResult(parsed, { offset = 0, duration = 0 } = {}) {
   if (caveats.length > 0) notes.push(...caveats.slice(0, 4))
   if (parsed.measurements?.structure_aware === false) notes.push('未启用结构感知，段落是按固定块切的')
 
+  // 分轨（可选）：只有请求里带 `--stems` 才有这个键。
+  const stems = mapMeeStems(parsed.stems)
+  if (parsed.stems && parsed.stems.available !== true) {
+    notes.push(`分轨不可用：${parsed.stems.reason || '引擎没给原因'}`)
+  } else if (stems) {
+    notes.push('分轨来自 Demucs 分离：有串音与人声拖尾；占比是**能量**不是时长，人声判定阈值 0.05')
+  }
+
   return {
     windows,
     engine: MEE_SOURCE,
     ...(Object.keys(inferred).length > 0 ? { inferred } : {}),
+    ...(stems ? { stems } : {}),
     summary: {
       ...(Number.isFinite(Number(summary.bpm)) ? { bpm: Number(summary.bpm) } : {}),
       ...(summary.tempo_stable === true ? { tempoStable: true } : {}),
@@ -586,8 +676,11 @@ export function createMusicMeeProvider(deps = {}) {
      * （`--json` 里没有这两样）。第二遍可关：`{ inferred: false }`，
      * 关掉只损失推断层、不影响测量层。
      *
+     * `{ stems: true }` 会让第一遍带 `--stems`（Demucs 分轨，约 0.7× 实时），
+     * 产出 `stems`（各轨能量占比 / 人声判定 / 纯器乐区间 / 逐 16 秒块）。
+     *
      * @param {{ file: string, duration?: number }} video
-     * @param {{ signal?: AbortSignal, onProgress?: (p:number,t:number)=>void, onLog?: (m:string)=>void, from?: number, to?: number, inferred?: boolean }} [opts]
+     * @param {{ signal?: AbortSignal, onProgress?: (p:number,t:number)=>void, onLog?: (m:string)=>void, from?: number, to?: number, inferred?: boolean, stems?: boolean }} [opts]
      */
     async analyze(video, opts = {}) {
       const runtime = resolveRuntime()
@@ -617,12 +710,17 @@ export function createMusicMeeProvider(deps = {}) {
         }
         opts.onLog?.(`配乐分析：开始分析${Number.isFinite(clipLength) && clipLength > 0 ? `（${Math.round(clipLength)} 秒）` : ''}`)
 
+        const wantStems = opts.stems === true
+        if (wantStems) {
+          opts.onLog?.(`配乐分析：分轨（Demucs 约 0.7× 实时${Number.isFinite(clipLength) && clipLength > 0 ? `，这一集预计 ${Math.max(1, Math.round((clipLength * 0.7) / 60))} 分钟` : ''}）`)
+        }
         const result = await runCli({
           python: runtime.python,
           file: wav,
-          timeoutMs: timeoutForDuration(clipLength),
+          timeoutMs: timeoutForDuration(clipLength) * (wantStems ? 4 : 1),
           signal: opts.signal,
           onLog: opts.onLog,
+          args: wantStems ? ['--stems', '--json'] : ['--json'],
         })
         if (!result?.ok) {
           return { windows: [], engine: MEE_SOURCE, notes: [`配乐分析失败：${result?.error || '未知原因'}`] }

@@ -271,6 +271,8 @@ async function main() {  const requestPath = process.argv[2]
           const result = await musicMeeProvider.analyze(video, {
             // worker 没有 AbortSignal：取消整集靠杀进程树（job.ts）
             onLog: (message) => emit({ type: 'progress', phase: 'music', percent: musicBase + 3, message }),
+            // 分轨只在设置里明确打开时跑（0.7× 实时，默认关）
+            stems: options.stems === true,
           })
           if (result.windows.length > 0) {
             music = result

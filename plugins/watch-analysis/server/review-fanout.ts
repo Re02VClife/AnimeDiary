@@ -68,6 +68,13 @@ export function formatMusicEvidence(report: {
       impression?: string[]
       events?: string[]
     }
+    stems?: {
+      model?: string
+      ratios: Record<string, number>
+      vocals?: { present?: boolean; label?: string; ratio?: number }
+      instrumental?: Array<[number, number]>
+      blocks?: Array<{ from: number; to: number; ratios: Record<string, number> }>
+    }
     notes?: string[]
   }
 }): string | null {
@@ -112,12 +119,48 @@ export function formatMusicEvidence(report: {
     typeof inferred?.vocal === 'boolean' ? `人声 ${inferred.vocal ? '有' : '无'}` : '',
   ].filter(Boolean)
 
+  // 分轨（可选步骤）：只报能量占比、人声判定、纯器乐区间。
+  // 逐 16 秒的块不往提示词里放 —— 那是给"哪里变了"用的，8 行也说不清，还吃 token。
+  const stems = audio.stems
+  const stemBits: string[] = []
+  if (stems?.ratios) {
+    const order = ['vocals', 'drums', 'bass', 'other', 'guitar', 'piano']
+    const names = [
+      ...order.filter((name) => typeof stems.ratios[name] === 'number'),
+      ...Object.keys(stems.ratios).filter((name) => !order.includes(name)),
+    ]
+    const text = names.map((name) => `${STEM_LABELS[name] ?? name} ${stems.ratios[name]}`).join('/')
+    if (text) stemBits.push(text)
+  }
+  if (stems?.vocals?.label) stemBits.push(`判定 ${stems.vocals.label}`)
+  if (stems?.instrumental?.length) {
+    const ranges = stems.instrumental
+      .slice(0, 3)
+      .map(([start, end]) => `${clock(start)}–${clock(end)}`)
+      .join('、')
+    if (ranges) stemBits.push(`纯器乐 ${ranges}`)
+  }
+  const stemsLine = stemBits.length > 0
+    ? `\n  分轨（Demucs${stems?.model ? ` ${stems.model}` : ''}，能量占比不是时长）：${stemBits.join(' · ')}`
+    : ''
+
   return `E${report.episode}（${head || '只有分段响度'}）：\n${rows.join('\n')}`
     + `${jumps ? `\n  段落边界：${jumps}` : ''}`
     + `${inferredBits.length > 0
       ? `\n  推测（固定词表标签 + 查表四维，不是听感，别写成流派结论）：${inferredBits.join(' · ')}`
       : ''}`
+    + `${stemsLine}`
     + `${audio.notes?.length ? `\n  注意：${audio.notes.slice(0, 3).join('；')}` : ''}`
+}
+
+/** 分轨名 → 中文（提示词里全用中文，模型不必猜 `other` 是什么） */
+const STEM_LABELS: Record<string, string> = {
+  vocals: '人声',
+  drums: '鼓',
+  bass: '贝斯',
+  other: '其他',
+  guitar: '吉他',
+  piano: '钢琴',
 }
 
 export interface BriefPromptInput {

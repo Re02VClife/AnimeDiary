@@ -50,6 +50,26 @@ describe('formatMusicEvidence', () => {
     expect(line).toContain('BPM 123')
     expect(line).not.toContain('推测')
   })
+
+  it('有分轨时给出能量占比、人声判定与纯器乐区间，并说明不是时长占比', () => {
+    const line = formatMusicEvidence({
+      episode: 3,
+      audio: {
+        windows: [{ from: 0, to: 14, measurements: { loudness: -27.8 } }],
+        summary: { bpm: 123, boundaries: [] },
+        stems: {
+          model: 'htdemucs',
+          ratios: { vocals: 0.175, drums: 0.083, bass: 0, other: 0.682 },
+          vocals: { present: true, label: '有人声' },
+          instrumental: [[65, 109], [240, 268]],
+        },
+      },
+    })!
+    expect(line).toContain('分轨（Demucs htdemucs，能量占比不是时长）')
+    expect(line).toContain('人声 0.175/鼓 0.083/贝斯 0/其他 0.682')
+    expect(line).toContain('判定 有人声')
+    expect(line).toContain('纯器乐 01:05–01:49、04:00–04:28')
+  })
 })
 
 describe('buildEpisodeBriefPrompt', () => {

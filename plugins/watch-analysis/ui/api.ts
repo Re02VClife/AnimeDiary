@@ -254,6 +254,11 @@ export interface WatchSettings {
   /** ASR 分段秒数（60–600，默认 180）：显存小调小，24 分钟整段会 CUDA OOM */
   asrChunkSeconds: number
   asrLowMemory: boolean
+  /**
+   * 配乐分轨（Demucs）。默认关：CPU 约 0.7× 实时，24 分钟一集要 12–17 分钟。
+   * 开了报告里才有各轨能量占比 / 人声判定 / 纯器乐区间。
+   */
+  musicStems: boolean
 }
 
 export interface ResolvedPerformance {
@@ -291,6 +296,7 @@ export async function getWatchSettings(): Promise<WatchSettingsResponse | null> 
           : 'below-normal',
         asrChunkSeconds: Number(body.settings.asrChunkSeconds) || 180,
         asrLowMemory: body.settings.asrLowMemory === true,
+        musicStems: body.settings.musicStems === true,
       },
       file: typeof body.file === 'string' ? body.file : undefined,
       cores: typeof body.cores === 'number' ? body.cores : undefined,

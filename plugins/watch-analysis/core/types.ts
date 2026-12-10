@@ -119,6 +119,28 @@ export interface MusicEvidence {
   }
 }
 
+/**
+ * 分轨（Demucs htdemucs）的产出。
+ *
+ * 为什么单独一块、不混进 `measurements`：分离本身有误差（串音、人声拖尾），
+ * 「人声占比 0.38」只能当**相对**读数，不能理解成"全片 38% 的时间在唱"。
+ * 它真正的用处是**归因** —— 整体 -37 dB 说明不了什么，
+ * 但「鼓 0.42 / 贝斯 0.31 / 人声 0.02」就能说"这是器乐段"。
+ *
+ * 代价要知道：CPU 上约 0.7× 实时（24 分钟一集约 12–17 分钟），所以是**可选**步骤。
+ */
+export interface MusicStems {
+  model?: string
+  /** 各轨能量占比（0–1），键是 drums / bass / other / vocals（6s 模式还有 guitar / piano） */
+  ratios: Record<string, number>
+  /** 人声判定：引擎按占比 0.05 / 0.001 两档切（有人声 / 人声很轻 / 纯器乐） */
+  vocals?: { present?: boolean; label?: string; ratio?: number }
+  /** 无人声区间（秒），按时间排序，最多 6 段 */
+  instrumental?: Array<[number, number]>
+  /** 逐 16 秒块的分轨能量占比（从 block_db 换算），最多 40 块 */
+  blocks?: Array<{ from: number; to: number; ratios: Record<string, number> }>
+}
+
 /** 拼好的一张宫格图 */
 export interface Sheet {
   /**
@@ -321,6 +343,11 @@ export interface WatchReport {
      * 为什么放在整集而不是 `windows[]`：它描述的是这一集，不是某一段。
      */
     inferred?: MusicEvidence['inferred']
+    /**
+     * 分轨结果（可选步骤）。没有就是"没做分轨"，不是"没有乐器" ——
+     * 乐器候选在 `inferred.instruments` 里，那是 YAMNet 在混音上判的，与分轨无关。
+     */
+    stems?: MusicStems
     /** 引擎与适配器自报的限制（缺分轨、和弦不可用…） */
     notes?: string[]
   }

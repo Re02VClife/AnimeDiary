@@ -191,6 +191,8 @@ function pickAnalyzeOptions(raw: any): Partial<WatchAnalyzeOptions> {
     out.transcript = raw.transcript
   }
   if (raw.music === 'auto' || raw.music === 'off') out.music = raw.music
+  // 分轨（Demucs）是机器级偏好，真正的值在 analyze 路由里由设置覆盖；这里收前端值只是给测试/手动调用留口
+  if (typeof raw.stems === 'boolean') out.stems = raw.stems
   if (Number.isFinite(raw.from)) out.from = Math.max(0, Number(raw.from))
   if (Number.isFinite(raw.to)) out.to = Math.max(0, Number(raw.to))
   return out
@@ -519,11 +521,16 @@ export function registerWatchRoutes(router: RouterLike, opts: WatchRoutesOptions
     if (!fs.existsSync(file)) { sendJson(res, 400, { ok: false, error: `找不到视频文件：${file}` }); return }
 
     try {
+      // 分轨很慢（0.7× 实时），只认设置：单次请求传什么都不覆盖它
+      const settings = watchSettings.read()
+      const options = pickAnalyzeOptions(body?.options)
+      if (options.music === 'off') delete options.stems
+      else options.stems = settings.musicStems === true
       const { jobId } = getAnalyzer().analyze({
         key,
         episode,
         file,
-        options: pickAnalyzeOptions(body?.options),
+        options,
       })
       sendJson(res, 200, { ok: true, jobId })
     } catch (e) {

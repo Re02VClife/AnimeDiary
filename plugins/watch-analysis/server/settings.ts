@@ -21,11 +21,17 @@ import type { PerformanceSettings, WatchPriority } from '../core/performance'
 export interface WatchSettings extends PerformanceSettings {
   /** MOSS 低显存模式（预留字段，当前版本不生效；转写本来就是单段串行） */
   asrLowMemory: boolean
+  /**
+   * 配乐分轨（Demucs）。默认关：CPU 上约 0.7× 实时，24 分钟一集要 12–17 分钟。
+   * 打开后报告里才有各轨占比 / 人声判定 / 纯器乐区间（`audio.stems`）。
+   */
+  musicStems: boolean
 }
 
 export const DEFAULT_WATCH_SETTINGS: WatchSettings = {
   ...DEFAULT_PERFORMANCE,
   asrLowMemory: false,
+  musicStems: false,
 }
 
 export interface WatchSettingsStore {
@@ -43,6 +49,7 @@ function sanitize(raw: unknown): WatchSettings {
     priority: normalizePriority(record.priority as WatchPriority),
     asrChunkSeconds: normalizeAsrChunkSeconds(record.asrChunkSeconds),
     asrLowMemory: record.asrLowMemory === true,
+    musicStems: record.musicStems === true,
   }
 }
 

@@ -8,7 +8,7 @@
  * 当前实现：`adapters/music-mee.ts`（Music Evidence Engine CLI）
  * 降级实现：`adapters/music-none.ts`（返回空，报告里注明「本集未做配乐分析」）
  */
-import type { MusicEvidence, ReadyState, VideoRef } from '../core/types'
+import type { MusicEvidence, MusicStems, ReadyState, VideoRef } from '../core/types'
 
 export interface TimeWindow {
   from: number
@@ -21,6 +21,16 @@ export interface MusicOptions {
   windows?: TimeWindow[]
   /** 窗长（秒），引擎在没给 windows 时用 */
   windowSeconds?: number
+  /**
+   * 分轨（Demucs）。默认关：CPU 上约 0.7× 实时，24 分钟一集约 12–17 分钟。
+   * 开了才有 `MusicResult.stems`（各轨占比 / 人声判定 / 无人声区间）。
+   */
+  stems?: boolean
+  /**
+   * 推断标签（MusicNN 50 类 + 四维）。默认开。
+   * 关掉能省一半时间：它要额外跑一遍文本模式（`--json` 里没有这两样）。
+   */
+  inferred?: boolean
   onProgress?: (processed: number, total: number) => void
 }
 
@@ -35,6 +45,8 @@ export interface MusicResult {
    * 与 `measurements` 的逐段测量必须分开放（见 `core/types.ts` 的 `MusicEvidence`）。
    */
   inferred?: MusicEvidence['inferred']
+  /** 分轨结果（`options.stems` 打开才有）；没有 = 没做分轨，不是"没有乐器" */
+  stems?: MusicStems
   /** 引擎自报的限制，例如「跨段落的调性变化不可靠」 */
   notes?: string[]
 }
