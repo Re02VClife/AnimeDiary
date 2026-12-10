@@ -90,11 +90,32 @@ export interface MusicEvidence {
     /** 声学变化边界（秒），是测量，不是"这里是副歌" */
     boundaries?: number[]
   }
-  /** 推断值：引擎自己标的候选，报告里必须标注"推测" */
+  /**
+   * 推断值：引擎自己标的候选，报告里必须标注"推测"。
+   *
+   * 这一层**不是听感**，也谈不上"听懂了这首曲子"：
+   *   - `tags` 是 MusicNN 的 **50 类固定词表**（slow / quiet / classical …），分值普遍 0.1–0.3
+   *   - `events` 是 AudioSet 的 521 类（Bird / Tender music / Speech …），声源与场景线索
+   *   - `impression` 是四维**查表**（明暗=谱质心、快慢=BPM、强弱=RMS、冷暖=调式），不是判断
+   * 它们只能回答"像什么"，答不了"为什么好听"。提示词里必须带上分值/词表来源，
+   * 否则模型会把 `classical 0.15` 写成"这是一首古典配乐"。
+   *
+   * 2026-12-10 起真的开始填了：`tags` / `impression` 只能从 MEE 的**文本模式**取到
+   * （`--json` 里没有），所以 provider 会为了它多跑一遍（见 `adapters/music-mee.mjs`）。
+   */
   inferred?: {
+    /** MusicNN 50 类标签，按分从高到低 */
     tags?: string[]
+    /** 标签分值（0–1）；低分只当方向，提示词必须照抄这个数 */
+    tagScores?: Record<string, number>
+    /** 乐器候选（要 Demucs 分轨，没装分轨时为 undefined，不是"没有乐器"） */
     instruments?: string[]
+    /** 有没有人声（YAMNet 判的，粗粒度） */
     vocal?: boolean
+    /** 四维候选（偏暗 / 偏快 / 偏弱 / 偏冷 之类），个数不固定 */
+    impression?: string[]
+    /** AudioSet 声源/环境音线索（YAMNet） */
+    events?: string[]
   }
 }
 
@@ -295,6 +316,11 @@ export interface WatchReport {
     engine?: string
     /** 整集读数（BPM / 调性 / LUFS / 段落边界 / 可用性） */
     summary?: MusicAnalysisSummary
+    /**
+     * 整集推断标签（固定词表 + 四维查表，不是听感；见 `MusicEvidence.inferred`）。
+     * 为什么放在整集而不是 `windows[]`：它描述的是这一集，不是某一段。
+     */
+    inferred?: MusicEvidence['inferred']
     /** 引擎与适配器自报的限制（缺分轨、和弦不可用…） */
     notes?: string[]
   }

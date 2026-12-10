@@ -10,8 +10,47 @@ import { describe, expect, it } from 'vitest'
 import {
   buildEpisodeBriefPrompt,
   buildSeriesSummaryPrompt,
+  formatMusicEvidence,
   parseEpisodeBrief,
 } from '../../../plugins/watch-analysis/server/review-fanout'
+
+describe('formatMusicEvidence', () => {
+  it('测量值照旧，推断层单独一行、带分值、写死"推测"', () => {
+    const line = formatMusicEvidence({
+      episode: 3,
+      audio: {
+        windows: [{ from: 0, to: 14, measurements: { loudness: -27.8, onsetRate: 3.89 } }],
+        summary: { bpm: 123, key: 'G minor', boundaries: [] },
+        inferred: {
+          tags: ['slow', 'quiet', 'classical'],
+          tagScores: { slow: 0.23, quiet: 0.2, classical: 0.15 },
+          impression: ['偏暗', '偏弱'],
+          events: ['Bird'],
+          vocal: true,
+        },
+      },
+    })!
+    expect(line).toContain('BPM 123')
+    expect(line).toContain('推测（固定词表标签')
+    // 分值必须照抄：只说 classical 不说 0.15，模型就会写成"这是古典配乐"
+    expect(line).toContain('slow 0.23/quiet 0.2/classical 0.15')
+    expect(line).toContain('四维 偏暗/偏弱')
+    expect(line).toContain('声源线索 Bird')
+    expect(line).toContain('人声 有')
+  })
+
+  it('没有推断层时不出现"推测"行（不编造）', () => {
+    const line = formatMusicEvidence({
+      episode: 3,
+      audio: {
+        windows: [{ from: 0, to: 14, measurements: { loudness: -27.8 } }],
+        summary: { bpm: 123, boundaries: [] },
+      },
+    })!
+    expect(line).toContain('BPM 123')
+    expect(line).not.toContain('推测')
+  })
+})
 
 describe('buildEpisodeBriefPrompt', () => {
   it('只给这一集的素材，并要求结构化小结（不是完整影评）', () => {

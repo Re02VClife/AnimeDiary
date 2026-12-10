@@ -28,6 +28,13 @@ export interface MusicResult {
   windows: MusicEvidence[]
   /** 引擎版本/模型，写进报告 */
   engine: string
+  /**
+   * 整集级别的推断标签（MusicNN 50 类 / AudioSet 521 类 / 四维查表）。
+   *
+   * 为什么不塞进 `windows[]`：它是整集的，不是某一段的；而且它是推断，
+   * 与 `measurements` 的逐段测量必须分开放（见 `core/types.ts` 的 `MusicEvidence`）。
+   */
+  inferred?: MusicEvidence['inferred']
   /** 引擎自报的限制，例如「跨段落的调性变化不可靠」 */
   notes?: string[]
 }

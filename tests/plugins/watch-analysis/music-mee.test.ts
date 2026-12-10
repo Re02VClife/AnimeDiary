@@ -32,6 +32,14 @@ interface MappedWindow {
 interface MappedResult {
   windows: MappedWindow[]
   engine: string
+  inferred?: {
+    tags?: string[]
+    tagScores?: Record<string, number>
+    instruments?: string[]
+    vocal?: boolean
+    impression?: string[]
+    events?: string[]
+  }
   summary?: {
     bpm?: number
     tempoStable?: boolean
@@ -72,6 +80,12 @@ interface MusicProvider {
 }
 
 const parseMeeJson = meeModule.parseMeeJson as (stdout: unknown) => Record<string, any> | null
+const parseMeeTagLine = meeModule.parseMeeTagLine as (stdout: unknown) => Array<{ label: string; score: number }>
+const parseMeeImpression = meeModule.parseMeeImpression as (stdout: unknown) => string[]
+const mapMeeTextOutput = meeModule.mapMeeTextOutput as (stdout: unknown) => {
+  inferred: { tags?: string[]; tagScores?: Record<string, number>; impression?: string[] } | null
+  hearingLimit: string
+}
 const mapMeeResult = meeModule.mapMeeResult as (
   parsed: unknown,
   opts?: { offset?: number; duration?: number },
@@ -154,6 +168,70 @@ describe('parseMeeJson', () => {
   })
 })
 
+/* ── 推断层：只能从文本模式解析（`--json` 里没有 musicnn / 四维） ── */
+
+/** 2026-12-10 在 0.1.5 上跑真实音频的原始文本输出（只删了与断言无关的 [判断] 续行） */
+const MEE_TEXT_OUTPUT = [
+  '[读法] 「推测/候选/可能」=推断；直接报数=测量；没提到=测不出来',
+  '[判断] 12 秒的曲子,拍速是两层:123 和 62,低频层和瞬态层各说各的,别只信一个。',
+  '[四维] 推测：偏暗 · 偏弱 · 偏暖（明暗=谱质心，快慢=BPM，强弱=RMS，冷暖=调式；区间推断，不是测量值）',
+  '',
+  '[依据] 峰值 -14.1 dBFS | 整合 -37.5 LUFS | RMS -37.4 dBFS | 起音 3.35 次/秒 | G major 0.84 | 123 / 62 拍(两层)',
+  '[可信] beat 0.90 | 调性 0.69 | 根音 0.56',
+  '[标签] 模型预测标签(50 类,仅作辅助参考,不等同于流派识别): slow 0.23、quiet 0.20、classical 0.15',
+  '[听不到] 音符级的旋律、歌词和语言;乐器/人声只能给方向,不是识别',
+].join('\n')
+
+describe('parseMeeTagLine', () => {
+  it('从真实文本里取出标签与分值', () => {
+    const tags = parseMeeTagLine(MEE_TEXT_OUTPUT)
+    expect(tags).toEqual([
+      { label: 'slow', score: 0.23 },
+      { label: 'quiet', score: 0.2 },
+      { label: 'classical', score: 0.15 },
+    ])
+  })
+
+  it('带空格的标签（no vocals / male vocal）分数从行尾取，不能被空格拆坏', () => {
+    const tags = parseMeeTagLine('[标签] 模型预测标签(50 类,…): no vocals 0.31、male vocal 0.22')
+    expect(tags).toEqual([
+      { label: 'no vocals', score: 0.31 },
+      { label: 'male vocal', score: 0.22 },
+    ])
+  })
+
+  it('没有这一行（标签都没到 0.15 阈值）时返回空数组，不编造', () => {
+    expect(parseMeeTagLine('[判断] 只有测量\n')).toEqual([])
+    expect(parseMeeTagLine('')).toEqual([])
+  })
+})
+
+describe('parseMeeImpression', () => {
+  it('四维个数不固定，整串拿回去（引擎凑不齐就不说）', () => {
+    expect(parseMeeImpression(MEE_TEXT_OUTPUT)).toEqual(['偏暗', '偏弱', '偏暖'])
+    expect(parseMeeImpression('[四维] 推测：偏亮 · 偏快（明暗=谱质心…）')).toEqual(['偏亮', '偏快'])
+    expect(parseMeeImpression('[判断] 没有四维')).toEqual([])
+  })
+})
+
+describe('mapMeeTextOutput', () => {
+  it('标签 + 四维 → inferred；[听不到] 原样带出去当边界说明', () => {
+    const mapped = mapMeeTextOutput(MEE_TEXT_OUTPUT)
+    expect(mapped.inferred).toMatchObject({
+      tags: ['slow', 'quiet', 'classical'],
+      tagScores: { slow: 0.23, quiet: 0.2, classical: 0.15 },
+      impression: ['偏暗', '偏弱', '偏暖'],
+    })
+    expect(mapped.hearingLimit).toContain('音符级的旋律')
+  })
+
+  it('什么都没解析到时 inferred 为 null（报告里就不出现这一节）', () => {
+    const mapped = mapMeeTextOutput('[读法] 只有一行说明')
+    expect(mapped.inferred).toBeNull()
+    expect(mapped.hearingLimit).toBe('')
+  })
+})
+
 describe('mapMeeResult', () => {
   it('每个能量段 → 一个 window，响度与起音率落在 measurements 里', () => {
     const mapped = mapMeeResult(makeMeeJson())!
@@ -222,6 +300,38 @@ describe('mapMeeResult', () => {
   it('坏输入返回 null', () => {
     expect(mapMeeResult(null)).toBeNull()
     expect(mapMeeResult('not-an-object')).toBeNull()
+  })
+
+  it('声源层可用时：线索/人声进 inferred（不进 measurements），并说清乐器清单空着的原因', () => {
+    const mapped = mapMeeResult(makeMeeJson({
+      sources: {
+        available: true,
+        hints: [
+          { label: 'Bird', score: 0.071 },
+          { label: 'Tender music', score: 0.01 },
+          { label: 'Speech', score: 0.004 },
+        ],
+        instruments: [],
+        vocal: { verdict: '有', peak: 0.323 },
+        low_confidence: true,
+      },
+    }))!
+
+    // 推断就是推断：不能混进 measurements
+    expect(mapped.windows[0].measurements).not.toHaveProperty('events')
+    expect(mapped.inferred).toMatchObject({
+      events: ['Bird', 'Tender music', 'Speech'],
+      vocal: true,
+    })
+    // 空乐器清单是"不知道"，要写清楚是因为没分轨，而不是"没有乐器"
+    expect(mapped.notes?.some((note) => note.includes('Demucs 分轨'))).toBe(true)
+    expect(mapped.notes?.some((note) => note.includes('低置信'))).toBe(true)
+  })
+
+  it('声源层不可用时提示缺的是 YAMNet 资源（不是"没做音源分离"）', () => {
+    const mapped = mapMeeResult(makeMeeJson())!
+    expect(mapped.inferred).toBeUndefined()
+    expect(mapped.notes?.some((note) => note.includes('YAMNet'))).toBe(true)
   })
 })
 

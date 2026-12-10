@@ -204,6 +204,8 @@ export interface WatchWorkerResult {
     windows: MusicEvidence[]
     engine?: string
     summary?: MusicAnalysisSummary
+    /** 整集推断标签（固定词表 + 四维查表，不是听感；见 `MusicEvidence.inferred`） */
+    inferred?: MusicEvidence['inferred']
     notes?: string[]
   }
   /** 各阶段实测耗时（秒） */

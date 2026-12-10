@@ -10,6 +10,11 @@
  * 「BPM 123」是测出来的；「这段配乐很燃」不是。所以端口把两者的字段分开，
  * 上层提示词只许引用测量值。
  *
+ * 推断层（2026-12-10 补）：引擎其实还产出一层"像什么"——MusicNN 的 50 类标签
+ * （slow / quiet / classical …）和四维查表（明暗=谱质心、快慢=BPM、强弱=RMS、冷暖=调式）。
+ * 但它**只在文本模式里**（`--json` 的顶层键里没有 musicnn，也没有四维），
+ * 所以我们得为它单跑一遍，取出来的东西一律进 `inferred`、标"推测"。
+ *
  * 三条实测约束：
  *   1. **CLI 会往 stdout 打人类可读进度**（`[结构] 10 个候选边界…`），JSON 是多行
  *      pretty-print 跟在后面 —— 直接 JSON.parse(stdout) 必炸。`parseMeeJson()` 负责抠。
@@ -17,6 +22,8 @@
  *      （引擎自己的 sample_rate 就是 22050，多给的采样率它也会降）。
  *   3. **CPU 上不快**：3 分钟音频约 5 秒，24 分钟约 40–60 秒（见下）。
  *      所以它是可选步骤（`options.music === 'off'` 可关），失败也只是降级、不影响切镜。
+ *   4. **两遍 = 两倍时间**：推断层要第二遍（整集再分析一次），所以它可单独关
+ *      （`analyze(video, { inferred: false })`），且必须让 log 说清楚。
  */
 import { execFile, spawn, spawnSync } from 'node:child_process'
 import fs from 'node:fs'
@@ -152,6 +159,91 @@ export function parseMeeJson(stdout) {
   }
 }
 
+/* ── 文本模式的解析（推断层只能从这里取） ── */
+
+/** 找第一条匹配的文本行；文本模式里每条结论就是一行 */
+function findLine(stdout, pattern) {
+  for (const line of String(stdout ?? '').split(/\r?\n/)) {
+    const text = line.trim()
+    if (pattern.test(text)) return text
+  }
+  return ''
+}
+
+/**
+ * `[标签] 模型预测标签(50 类,仅作辅助参考,不等同于流派识别): slow 0.23、quiet 0.20、classical 0.15`
+ *
+ * 为什么值得单独解析：`--json` 的输出里**没有** musicnn 这一段（2026-12-10 在 0.1.5 上
+ * 逐键核对过：顶层只有 scope/summary/timeline/chords/confidence/measurements/sources/activity），
+ * 而它恰恰是整条链路里最接近"这是什么音乐"的一层。
+ *
+ * 标签里有带空格的（`no vocals` / `male vocal` / `new age`），所以分数从**行尾**取。
+ */
+export function parseMeeTagLine(stdout) {
+  const line = findLine(stdout, /^\[标签\]/)
+  if (!line) return []
+  const colon = Math.max(line.indexOf(':'), line.indexOf('：'))
+  if (colon < 0) return []
+  const tags = []
+  for (const piece of line.slice(colon + 1).split('、')) {
+    const match = piece.trim().match(/^(.+?)\s+(\d+(?:\.\d+)?)$/)
+    if (!match) continue
+    const score = Number(match[2])
+    if (!Number.isFinite(score)) continue
+    tags.push({ label: match[1].trim(), score })
+  }
+  return tags
+}
+
+/**
+ * `[四维] 推测：偏暗 · 偏弱 · 偏暖（明暗=谱质心，快慢=BPM…）`
+ *
+ * 四维**凑不齐就不说**（引擎的约定：中间态宁可不提），所以个数不固定，
+ * 不能按位置取第 1/2/3 个 —— 只能整串拿回去当"推测"。
+ */
+export function parseMeeImpression(stdout) {
+  const line = findLine(stdout, /^\[四维\]/)
+  if (!line) return []
+  const open = line.indexOf('（')
+  const body = open > 0 ? line.slice(0, open) : line
+  const colon = Math.max(body.indexOf('：'), body.indexOf(':'))
+  const tail = colon >= 0 ? body.slice(colon + 1) : body.replace(/^\[四维\]\s*/, '')
+  return tail.split(/[·・]/).map((item) => item.trim()).filter(Boolean)
+}
+
+/**
+ * `[听不到] 音符级的旋律、歌词和语言;乐器/人声只能给方向,不是识别`
+ *
+ * 引擎自己声明的能力边界。原样带给提示词，比我们替它总结可靠 ——
+ * 模型看到这句就不会把标签写成"这首曲子是古典"。
+ */
+export function parseMeeHearingLimit(stdout) {
+  const line = findLine(stdout, /^\[听不到\]/)
+  return line ? line.replace(/^\[听不到\]\s*/, '').trim() : ''
+}
+
+/**
+ * 文本模式的一次输出 → 端口要的 `inferred`。
+ *
+ * 全是推断：`tags` 是 50 类固定词表 + 低分，`impression` 是测量查表。
+ * 什么都没解析出来就返回 null，让报告里干脆不出现这一节（而不是给一个空标签）
+ */
+export function mapMeeTextOutput(stdout) {
+  const tags = parseMeeTagLine(stdout)
+  const impression = parseMeeImpression(stdout)
+  const hearingLimit = parseMeeHearingLimit(stdout)
+  const inferred = {}
+  if (tags.length > 0) {
+    inferred.tags = tags.map((item) => item.label)
+    inferred.tagScores = Object.fromEntries(tags.map((item) => [item.label, item.score]))
+  }
+  if (impression.length > 0) inferred.impression = impression
+  return {
+    inferred: Object.keys(inferred).length > 0 ? inferred : null,
+    hearingLimit,
+  }
+}
+
 /** 把秒数夹到 [0, duration]；duration 无效时不夹 */
 function clampSeconds(value, duration) {
   const n = Number(value)
@@ -166,9 +258,10 @@ function clampSeconds(value, duration) {
  * 映射口径：
  *   - 每个 `timeline.energy` 段 = 一个 window（这是引擎自己按内容切的段，比固定窗更有意义）
  *   - `measurements` 只放**测出来的**：响度、起音率、段内结构边界、tempo
- *   - `inferred` 不放东西：MEE 的乐器/人声标签需要分轨模型，本机没装时是空数组，
- *     把空数组当"没有乐器"传下去会误导模型
+ *   - `inferred` 放 JSON 能给的推断：声源/环境音线索（YAMNet）、人声有/无、乐器候选（要分轨）
+ *   - 空数组不能当结论传下去：`instruments: []` 在没装分轨时是"不知道"，不是"没有乐器"
  *   - 全局读数（BPM/调性/LUFS/可用性）进 `summary`，`notes` 放引擎自报的限制
+ *   - 文本模式才有的那一层（MusicNN 标签 / 四维）由 `mapMeeTextOutput` 补，provider 负责合并
  */
 export function mapMeeResult(parsed, { offset = 0, duration = 0 } = {}) {
   if (!parsed || typeof parsed !== 'object') return null
@@ -257,8 +350,43 @@ export function mapMeeResult(parsed, { offset = 0, duration = 0 } = {}) {
     .map(([key]) => key)
   if (unusable.length > 0) notes.push(`引擎标记不可用：${unusable.join(' / ')}（这些读数不要当事实引用）`)
   const sources = parsed.sources && typeof parsed.sources === 'object' ? parsed.sources : {}
-  if (sources.available !== true) {
-    notes.push('未做音源分离：无法判断具体乐器/人声，只能引用响度与节奏测量')
+
+  // 推断层（JSON 能给的那一半）：声源/环境音线索、人声判定、乐器候选。
+  // 全部挂 `inferred`，绝不进 measurements —— YAMNet 做的是**分类**不是分离：
+  // 它说"像 Music / Tender music"和"这段配了弦乐"是两回事。
+  const inferred = {}
+  if (sources.available === true) {
+    const hints = Array.isArray(sources.hints)
+      ? sources.hints
+      : (Array.isArray(sources.top) ? sources.top : [])
+    const events = [...new Set(hints
+      // AudioSet 的标签是层级串（`Bird vocalization, bird call, bird song`），
+      // 只留第一段：提示词里一行要放三个，全串会把这一行撑到 80 字符还没进入正题
+      .map((item) => String(item?.label ?? '').split(',')[0].trim())
+      .filter(Boolean))]
+      .slice(0, 6)
+    if (events.length > 0) inferred.events = events
+
+    const verdict = sources.vocal && typeof sources.vocal === 'object'
+      ? String(sources.vocal.verdict ?? '')
+      : ''
+    if (verdict === '有') inferred.vocal = true
+    else if (verdict === '无') inferred.vocal = false
+
+    const instruments = Array.isArray(sources.instruments)
+      ? sources.instruments.map((item) => String(item?.name ?? '').trim()).filter(Boolean).slice(0, 6)
+      : []
+    if (instruments.length > 0) inferred.instruments = instruments
+    else notes.push('乐器清单是空的：要 Demucs 分轨才有（`--stems`），没装分轨不代表这一集没有乐器')
+
+    if (sources.low_confidence === true) {
+      notes.push('声源标签低置信：AudioSet 没有「抒情/慢板」这类类别，情绪词不可信，只当方向')
+    }
+  } else {
+    // 2026-12-10 更正：以前这里写"未做音源分离"，真实原因其实是缺 YAMNet 资源
+    // （yamnet.onnx 16 MB + class map），补上之后 available 就是 true。补装线索要写对，
+    // 否则用户会以为"这个引擎只能测响度"。
+    notes.push('没有声源/环境音线索：缺 YAMNet 资源（yamnet.onnx 约 16 MB + class map，放 ~/.music-evidence-engine/models/）')
   }
   if (caveats.length > 0) notes.push(...caveats.slice(0, 4))
   if (parsed.measurements?.structure_aware === false) notes.push('未启用结构感知，段落是按固定块切的')
@@ -266,6 +394,7 @@ export function mapMeeResult(parsed, { offset = 0, duration = 0 } = {}) {
   return {
     windows,
     engine: MEE_SOURCE,
+    ...(Object.keys(inferred).length > 0 ? { inferred } : {}),
     summary: {
       ...(Number.isFinite(Number(summary.bpm)) ? { bpm: Number(summary.bpm) } : {}),
       ...(summary.tempo_stable === true ? { tempoStable: true } : {}),
@@ -312,7 +441,11 @@ export function timeoutForDuration(duration) {
 }
 
 /**
- * 跑一次 CLI，返回原始 JSON（已抠好）。不抛错：失败返回 `{ ok:false, error }`。
+ * 跑一次 CLI。不抛错：失败返回 `{ ok:false, error }`。
+ *
+ * `args` / `expectJson` 是为推断层加的第二遍服务的：文本模式没有 JSON，
+ * 判定成功只能看退出码（`expectJson:false`），stdout 原样交给调用方去解析。
+ * 默认还是老行为（`--json`），这样调用方和测试都不用改。
  */
 export function runMee({
   python,
@@ -320,11 +453,13 @@ export function runMee({
   timeoutMs,
   signal,
   onLog,
+  args = ['--json'],
+  expectJson = true,
 }) {
   return new Promise((resolve) => {
     let child
     try {
-      child = spawn(python, ['-m', MEE_MODULE, file, '--json'], {
+      child = spawn(python, ['-m', MEE_MODULE, file, ...args], {
         windowsHide: true,
         stdio: ['ignore', 'pipe', 'pipe'],
       })
@@ -390,6 +525,16 @@ export function runMee({
 
     child.on('close', (code) => {
       if (settled) return
+      if (!expectJson) {
+        // 文本模式：结论都在 stdout 里，能退出码 0 就算跑成，解析交给调用方
+        if (code === 0) {
+          finish({ ok: true, stdout })
+          return
+        }
+        const reason = stderrTail.split(/\r?\n/).filter(Boolean).slice(-1)[0] || `Python 退出码 ${code}`
+        finish({ ok: false, error: retargetError(reason) })
+        return
+      }
       const parsed = parseMeeJson(stdout)
       if (parsed) {
         finish({ ok: true, parsed, stdout })
@@ -437,8 +582,12 @@ export function createMusicMeeProvider(deps = {}) {
      * 分析整集音轨。**不抛错**：缺环境 / 跑失败 / 没数据都返回 `windows: []` + notes，
      * 让 pipeline 决定报告里写"没做配乐分析"而不是整集失败。
      *
+     * 两遍：第一遍 `--json` 拿逐段测量，第二遍**文本模式**拿 MusicNN 标签与四维
+     * （`--json` 里没有这两样）。第二遍可关：`{ inferred: false }`，
+     * 关掉只损失推断层、不影响测量层。
+     *
      * @param {{ file: string, duration?: number }} video
-     * @param {{ signal?: AbortSignal, onProgress?: (p:number,t:number)=>void, onLog?: (m:string)=>void, from?: number, to?: number }} [opts]
+     * @param {{ signal?: AbortSignal, onProgress?: (p:number,t:number)=>void, onLog?: (m:string)=>void, from?: number, to?: number, inferred?: boolean }} [opts]
      */
     async analyze(video, opts = {}) {
       const runtime = resolveRuntime()
@@ -487,14 +636,41 @@ export function createMusicMeeProvider(deps = {}) {
           return { windows: [], engine: MEE_SOURCE, notes: ['配乐分析没有产出可用段落（可能是静音或无音轨）'] }
         }
 
+        // ── 第二遍：推断层（标签 / 四维）──
+        // 失败只降级：这一段跑不出来，测量层照样是完整的。
+        const extraNotes = []
+        let inferred = mapped.inferred
+        if (opts.inferred !== false) {
+          opts.onLog?.('配乐分析：第二遍取模型标签（标签只在文本输出里，耗时约等于第一遍）')
+          const textPass = await runCli({
+            python: runtime.python,
+            file: wav,
+            timeoutMs: timeoutForDuration(clipLength),
+            signal: opts.signal,
+            onLog: opts.onLog,
+            args: [],
+            expectJson: false,
+          })
+          if (!textPass?.ok) {
+            extraNotes.push(`模型标签层没跑出来：${textPass?.error || '未知原因'}（测量层不受影响）`)
+          } else {
+            const text = mapMeeTextOutput(textPass.stdout)
+            if (text.inferred) inferred = { ...(inferred ?? {}), ...text.inferred }
+            else extraNotes.push('模型标签层没有输出（MusicNN 没加载，或标签分都没到 0.15）')
+            if (text.hearingLimit) extraNotes.push(`引擎自报听不到：${text.hearingLimit}`)
+          }
+        }
+
         opts.onProgress?.(1, 1)
         const version = runtime.version ? `@${runtime.version}` : ''
         return {
           ...mapped,
+          ...(inferred ? { inferred } : {}),
           engine: `${MEE_SOURCE}${version}`,
           notes: [
             `Music Evidence Engine${version ? ` ${runtime.version}` : ''}：${mapped.windows.length} 段，${mapped.summary?.boundaries?.length ?? 0} 个段落边界`,
             ...mapped.notes,
+            ...extraNotes,
           ],
         }
       } finally {

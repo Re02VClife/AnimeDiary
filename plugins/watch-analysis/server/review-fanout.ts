@@ -38,8 +38,12 @@ function clock(seconds: number): string {
 /**
  * 一集的配乐证据 → 提示词里的几行（单次模式与 fanout 共用同一口径）。
  *
- * 只格式化**测量值**（响度/起音率/段落边界）和引擎自报的不可用项，
- * 不做任何"好听/不好听"的概括 —— 那要留给模型判断，而且它必须基于这些数。
+ * 分两类，界线不能糊：
+ *   - **测量值**（响度/起音率/段落边界）原样报数，可以被第三方复核；
+ *   - **推断**（MusicNN 50 类标签、四维查表、AudioSet 声源线索）单独一行、前缀写死
+ *     "推测"，并且带分值 —— 引擎给的标签分只有 0.1–0.3，不写分值模型会当判定用。
+ *
+ * 仍然不做"好听/不好听"的概括：那要留给模型判断，而且它必须基于这些数。
  * 返回 null = 这一集没有配乐证据（没装 MEE 或关掉了），提示词里就不出现这一节。
  */
 export function formatMusicEvidence(report: {
@@ -55,6 +59,14 @@ export function formatMusicEvidence(report: {
       energyStd?: number
       onsetRate?: number
       boundaries: Array<{ t: number; jumpDb?: number }>
+    }
+    inferred?: {
+      tags?: string[]
+      tagScores?: Record<string, number>
+      instruments?: string[]
+      vocal?: boolean
+      impression?: string[]
+      events?: string[]
     }
     notes?: string[]
   }
@@ -83,8 +95,28 @@ export function formatMusicEvidence(report: {
     `[${clock(b.t)}]${typeof b.jumpDb === 'number' ? `+${b.jumpDb}dB` : ''}`
   )).join(' ')
 
+  // 推断层单独一行：标签带分值、四维写"查表"、声源写"线索"。
+  // 只给 4 个标签、3 个声源线索 —— 这一段是补充线索，不是主证据，别让它吃掉 token。
+  const inferred = audio.inferred
+  const tagText = (inferred?.tags ?? [])
+    .slice(0, 4)
+    .map((tag) => {
+      const score = inferred?.tagScores?.[tag]
+      return typeof score === 'number' ? `${tag} ${score}` : tag
+    })
+    .join('/')
+  const inferredBits = [
+    tagText ? `标签 ${tagText}` : '',
+    inferred?.impression?.length ? `四维 ${inferred.impression.join('/')}` : '',
+    inferred?.events?.length ? `声源线索 ${inferred.events.slice(0, 3).join('/')}` : '',
+    typeof inferred?.vocal === 'boolean' ? `人声 ${inferred.vocal ? '有' : '无'}` : '',
+  ].filter(Boolean)
+
   return `E${report.episode}（${head || '只有分段响度'}）：\n${rows.join('\n')}`
     + `${jumps ? `\n  段落边界：${jumps}` : ''}`
+    + `${inferredBits.length > 0
+      ? `\n  推测（固定词表标签 + 查表四维，不是听感，别写成流派结论）：${inferredBits.join(' · ')}`
+      : ''}`
     + `${audio.notes?.length ? `\n  注意：${audio.notes.slice(0, 3).join('；')}` : ''}`
 }
 
