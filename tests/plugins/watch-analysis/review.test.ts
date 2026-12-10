@@ -485,15 +485,21 @@ describe('createReviewGenerator', () => {
       (event) => events.push(event as unknown as Record<string, unknown>),
     )
 
-    // 2 集 + 1 次汇总 = 3 次调用；前两次带图，汇总不带图
+    // 2 集 + 1 次汇总 = 3 次调用；子任务各带 1 张图，汇总不带图。
+    // 刻意**不按调用顺序**断言 —— 子任务是并发的，把完成先后写进测试等于锁死实现
     expect(describeMock).toHaveBeenCalledTimes(3)
-    expect(calls[0].images).toBe(1)
-    expect(calls[1].images).toBe(1)
-    expect(calls[2].images).toBe(0)
+    expect(calls.filter((call) => call.images === 1)).toHaveLength(2)
+    expect(calls.filter((call) => call.images === 0)).toHaveLength(1)
 
-    // 每集子任务只拿到自己那一集的素材（这正是"子代理只看一集"的边界）
-    expect(calls[0].prompt).toContain('E1')
-    expect(calls[1].prompt).toContain('E2')
+    // 每集子任务只拿到自己那一集的素材（这正是"子代理只看一集"的边界），
+    // 但能看到整季速览 —— 那是唯一允许跨集出现的东西，且只有测量值
+    const ep1Prompt = calls.find((call) => call.prompt.includes('【这一集】E1'))?.prompt ?? ''
+    const ep2Prompt = calls.find((call) => call.prompt.includes('【这一集】E2'))?.prompt ?? ''
+    expect(ep1Prompt).toContain('【整季速览')
+    expect(ep1Prompt).toContain('E2：')
+    expect(ep1Prompt).not.toContain('【这一集】E2')
+    expect(ep2Prompt).toContain('【这一集】E2')
+    expect(ep2Prompt).not.toContain('【这一集】E1')
 
     // usage 累加（1300 × 3），inputs.sheets 是总共发出去的图数
     expect(review.tokens).toBe(3900)
@@ -503,6 +509,106 @@ describe('createReviewGenerator', () => {
 
     // 进度里要能看到"子任务 N/M"
     expect(events.some((event) => String(event.message ?? '').includes('子任务'))).toBe(true)
+  })
+
+  it('fanout 并发：完成顺序不改变汇总里的集号顺序（E1 后跑完也排在 E2 前面）', async () => {
+    const { store } = seedReport(1)
+    seedReport(2)
+    const reviewStore = createReviewStore(dir)
+
+    let summaryPrompt = ''
+    const describe = vi.fn(async (req: any) => {
+      if (req.images.length === 0) {
+        summaryPrompt = req.prompt
+        return {
+          text: modelJson(),
+          usage: { promptTokens: 500, completionTokens: 500, totalTokens: 1000 },
+          model: 'fake-vision-model',
+        } satisfies DescribeResult
+      }
+      const episode = Number(/【这一集】E(\d+)/.exec(req.prompt)?.[1] ?? 0)
+      // E1 故意比 E2 慢：如果实现按"谁先跑完"追加，汇总里 E1 就会排到 E2 后面
+      await new Promise((resolve) => setTimeout(resolve, episode === 1 ? 40 : 0))
+      return {
+        text: JSON.stringify({
+          episode,
+          points: [`[00:01] E${episode} 的事件`],
+          scores: [],
+          quotes: [],
+          caveats: [],
+        }),
+        usage: { promptTokens: 1000, completionTokens: 200, totalTokens: 1200 },
+        model: 'fake-vision-model',
+      } satisfies DescribeResult
+    })
+
+    const generator = createReviewGenerator({ store, reviewStore, appVersion: '1.3.26', describe })
+    await generator.generate({ key: KEY, scope: { kind: 'series' }, options: { mode: 'fanout' } })
+
+    const e1 = summaryPrompt.indexOf('E1：')
+    const e2 = summaryPrompt.indexOf('E2：')
+    expect(e1).toBeGreaterThan(-1)
+    expect(e2).toBeGreaterThan(-1)
+    expect(e1).toBeLessThan(e2)
+    // 两集都收到了，就不该出现缺口段
+    expect(summaryPrompt).not.toContain('【覆盖缺口】')
+  })
+
+  it('fanout 某集失败：汇总显式告知缺口，缺集的时间码与证据被丢掉', async () => {
+    const { store } = seedReport(1)
+    seedReport(2)
+    const reviewStore = createReviewStore(dir)
+
+    let summaryPrompt = ''
+    const describe = vi.fn(async (req: any) => {
+      if (req.images.length === 0) {
+        summaryPrompt = req.prompt
+        return {
+          text: JSON.stringify({
+            scores: [{
+              dimension: '剧情',
+              value: 7,
+              reason: '只有一集的证据',
+              // 编造：E2 这集根本没收到小结
+              evidence: [{ episode: 2, t: 10, note: '编的' }],
+            }],
+            markdown: '正文',
+            timeline: [
+              { episode: 1, t: 12, text: '真的' },
+              { episode: 2, t: 10, text: '编的（E2 没收到小结）' },
+            ],
+            citations: [],
+            caveats: [],
+          }),
+          usage: { promptTokens: 500, completionTokens: 500, totalTokens: 1000 },
+          model: 'fake-vision-model',
+        } satisfies DescribeResult
+      }
+      const episode = Number(/【这一集】E(\d+)/.exec(req.prompt)?.[1] ?? 0)
+      if (episode === 2) throw new Error('上游 429')
+      return {
+        text: JSON.stringify({ episode, points: ['[00:01] x'], scores: [], quotes: [], caveats: [] }),
+        usage: { promptTokens: 1000, completionTokens: 200, totalTokens: 1200 },
+        model: 'fake-vision-model',
+      } satisfies DescribeResult
+    })
+
+    const generator = createReviewGenerator({ store, reviewStore, appVersion: '1.3.26', describe })
+    const { review } = await generator.generate(
+      { key: KEY, scope: { kind: 'series' }, options: { mode: 'fanout' } },
+    )
+
+    // 缺口必须在提示词里写明"应有 2 集、只收到 1 集"
+    expect(summaryPrompt).toContain('【覆盖缺口】')
+    expect(summaryPrompt).toContain('E2')
+
+    // 白名单收窄到实收集：E2 的时间码和证据都不能进结果
+    expect(review.timeline.map((item) => item.episode)).toEqual([1])
+    expect(review.scores[0].evidence).toEqual([])
+
+    // 用户要能在 caveats 里看到"这篇是在缺口上写的"，以及为什么缺
+    expect(review.caveats?.some((caveat) => caveat.includes('缺 E2'))).toBe(true)
+    expect(review.caveats?.some((caveat) => caveat.includes('上游 429'))).toBe(true)
   })
 
   it('生成过程发阶段事件，token 分项写进结果（进度与账单都要真）', async () => {

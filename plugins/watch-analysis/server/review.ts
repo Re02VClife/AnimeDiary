@@ -22,14 +22,30 @@ import type { ReviewStore } from './review-store'
 import type { WatchStore } from './store'
 import {
   buildEpisodeBriefPrompt,
+  buildSeasonOverview,
   buildSeriesSummaryPrompt,
   formatMusicEvidence,
   parseEpisodeBrief,
 } from './review-fanout'
 import type { EpisodeBrief } from './review-fanout'
+import { mapWithConcurrency } from '../core/pool'
 
-/** 提示词版本：改了提示词就 +1（影评记录里存它，便于"换尺子后为什么结果变了"复盘） */
-export const REVIEW_PROMPT_VERSION = '1.0.2'
+/**
+ * 提示词版本：改了提示词就 +1（影评记录里存它，便于"换尺子后为什么结果变了"复盘）
+ *
+ * 1.1.0：fanout 子任务加了【整季速览】（客观测量，不再只知道自己那一集）；
+ *        汇总加了【覆盖缺口】（缺集显式告知，且校验白名单只认实收集）。
+ */
+export const REVIEW_PROMPT_VERSION = '1.1.0'
+
+/**
+ * fanout 子任务的默认并发数。
+ *
+ * 每集子任务要发 12–100 张图、跑 110–180 秒。串行 = N 次等待排一列；
+ * 全并发 = 同时压网关（限流）和内存（几十 MB × N 的 base64）。
+ * 2 是"缩短一半又不炸"的折中，需要更激进可用 `options.briefConcurrency` 调到 3–4。
+ */
+const BRIEF_CONCURRENCY = 2
 
 /** 单图大小上限：超过就跳过（4MB 的 PNG 转 base64 会撑爆请求体） */
 const MAX_IMAGE_BYTES = 4 * 1024 * 1024
@@ -761,9 +777,7 @@ export function createReviewGenerator(opts: ReviewGeneratorOptions): ReviewGener
   ): Promise<{ review: AiReview; cached: boolean }> {
     const { req, selected, collected, userContext, blind } = input
     const title = userContext.title || req.key
-    const briefs: EpisodeBrief[] = []
     const totalUsage = { promptTokens: 0, completionTokens: 0, reasoningTokens: 0, totalTokens: 0 }
-    const failures: string[] = []
     /*
      * 维度白名单：用户打过分就用模板维度；没打分也必须给默认八维。
      * 之前这里是「有就传、没有就空」，结果子任务 prompt 没有约束，模型编出
@@ -772,13 +786,50 @@ export function createReviewGenerator(opts: ReviewGeneratorOptions): ReviewGener
     const userDimensions = Object.keys(userContext.scores ?? {})
     const dimensions = userDimensions.length > 0 ? userDimensions : FALLBACK_DIMENSIONS
 
-    for (let index = 0; index < selected.length; index += 1) {
-      const report = selected[index]
+    /*
+     * 整季速览：每集一行客观规模，一次性算好、发给每一个子任务。
+     *
+     * 它是盲任务唯一的跨集视野，而且**不依赖任何子任务完成** —— 这正是能并行的前提。
+     * （"前情摘要"那种要等前序结果的写法会把并行又变回串行，还会把前一集的推测
+     *   当成事实喂给后一集。）
+     */
+    const seasonOverview = buildSeasonOverview(selected.map((report) => {
+      // 报告里没有 `chars` 字段（pipeline 只保留 segments），台词量在这里自己数
+      const transcriptChars = report.transcript?.segments.reduce(
+        (sum, segment) => sum + (segment.text ? segment.text.length : 0),
+        0,
+      ) ?? 0
+      return {
+        episode: report.episode,
+        duration: report.video.duration,
+        shots: report.shots.length,
+        cuts: report.cuts.length,
+        sheets: report.sheets.length,
+        ...(transcriptChars > 0 ? { transcriptChars } : {}),
+        ...(typeof report.danmaku?.total === 'number' ? { danmaku: report.danmaku.total } : {}),
+      }
+    }))
+
+    /* 并发度：1 = 老行为（严格串行）；默认 2；上限 4（再高就是拿限流风险换几十秒） */
+    const concurrency = Math.max(
+      1,
+      Math.min(4, Math.round(Number(req.options?.briefConcurrency) || BRIEF_CONCURRENCY)),
+    )
+
+    /*
+     * 按下标回填，**不能用 push**：push 记的是"谁先跑完"，而 briefs 之后要按集号
+     * 拼进汇总提示词。并行 + push = E5 排到 E2 前面，模型会把剧情线读错。
+     */
+    const briefSlots: Array<EpisodeBrief | null> = new Array(selected.length).fill(null)
+    const failureSlots: Array<string | null> = new Array(selected.length).fill(null)
+    let finished = 0
+
+    await mapWithConcurrency(selected, concurrency, async (report, index) => {
       const images = collected.imagesByEpisode.get(report.episode) ?? []
       onEvent?.({
         type: 'phase',
         phase: 'call',
-        message: `子任务 ${index + 1}/${selected.length}：第 ${report.episode} 集（${images.length} 张图）`,
+        message: `子任务开始：第 ${report.episode} 集（${images.length} 张图，并发 ${concurrency}）`,
         sheets: images.length,
         episodes: [report.episode],
       })
@@ -792,6 +843,7 @@ export function createReviewGenerator(opts: ReviewGeneratorOptions): ReviewGener
         cuts: report.cuts.length,
         sheetCount: images.length,
         ...episodeMaterial(report),
+        ...(seasonOverview ? { seasonOverview } : {}),
         userScores: userScoreText(userContext, blind),
         dimensions,
         ...(userContext.dimensionHints ? { dimensionHints: userContext.dimensionHints } : {}),
@@ -801,9 +853,11 @@ export function createReviewGenerator(opts: ReviewGeneratorOptions): ReviewGener
 
       try {
         /*
-         * 推理模型会先花几千 token 思考，4000 的输出预算经常被思维链吃掉 ——
-         * 实测 6 集里有 2 集（E3/E5）因此返回半截 JSON，parseEpisodeBrief 直接失败。
-         * 这里给到 8000；还是不行就用 12000 再要一次（只在失败时多花一次调用）。
+         * 输出预算给到 REVIEW_MAX_TOKENS（100k）：推理模型会先花几千 token 思考，
+         * 预算太小会让输出停在半截 JSON（2026-11-17 实测 E3/E5 就是这么失败的）。
+         *
+         * 正常路径只调一次；空正文再要一次（有的模型只思考不输出），
+         * 解析失败再重试一次 —— 多花的调用只发生在失败时。
          */
         const attempt = (maxTokens: number) => opts.describe({
           system,
@@ -815,11 +869,6 @@ export function createReviewGenerator(opts: ReviewGeneratorOptions): ReviewGener
           signal,
         })
 
-        /*
-         * 推理模型会先花几千 token 思考。4000 曾经让 E3/E5 返回半截 JSON；
-         * 12000 又让「只思考、不输出」出现（正文 0 字符）—— 所以给到 12000，
-         * 空正文时再加倍，仍不行才重试一次更大的预算。
-         */
         let result = await attempt(REVIEW_MAX_TOKENS)
         addUsage(totalUsage, result.usage)
         if (!result.text.trim()) {
@@ -832,28 +881,57 @@ export function createReviewGenerator(opts: ReviewGeneratorOptions): ReviewGener
           addUsage(totalUsage, retry.usage)
           brief = parseEpisodeBrief(retry.text, report.episode)
           if (!brief) {
-            failures.push(
+            failureSlots[index] = (
               `E${report.episode} 的小结无法解析（重试后仍失败，输出 ${retry.text.length} 字符，` +
-              `finishReason=${retry.finishReason ?? '未知'}）`,
+              `finishReason=${retry.finishReason ?? '未知'}）`
             )
           }
         }
-        if (brief) briefs.push(brief)
+        if (brief) briefSlots[index] = brief
       } catch (error) {
-        // 用户取消要立刻停，不能继续烧后面的集
+        /*
+         * 用户取消要立刻停：并行时其余在飞的请求会因为同一个 signal 一起断，
+         * 但池子不能在取消后继续领下一集 —— 所以异常要抛出去。
+         */
         if (signal?.aborted) throw error
-        failures.push(`E${report.episode}：${error instanceof Error ? error.message : String(error)}`)
+        failureSlots[index] = `E${report.episode}：${error instanceof Error ? error.message : String(error)}`
+      } finally {
+        finished += 1
+        onEvent?.({
+          type: 'phase',
+          phase: 'call',
+          message: `子任务 ${finished}/${selected.length} 完成：第 ${report.episode} 集`,
+          sheets: images.length,
+          episodes: [report.episode],
+        })
       }
-    }
+    })
+
+    const briefs = briefSlots.filter((brief): brief is EpisodeBrief => brief !== null)
+    const failures = failureSlots.filter((failure): failure is string => failure !== null)
 
     if (briefs.length === 0) {
       throw new Error(`分集收集全部失败：${failures.join('；') || '没有可用的分集小结'}`)
     }
 
+    /*
+     * 缺口：应有 vs 实收。两个用途，缺一不可 ——
+     *   1. 传给汇总提示词（让模型知道自己漏了哪几集，别把缺口当"没发生"）；
+     *   2. 收窄校验白名单（缺集的时间码必须被丢掉，否则模型编的"E3 12:34"
+     *      会通过校验，用户看到一条指向空气的证据）。
+     */
+    const received = new Set(briefs.map((brief) => brief.episode))
+    const missingEpisodes = selected
+      .map((report) => report.episode)
+      .filter((episode) => !received.has(episode))
+    const receivedReports = selected.filter((report) => received.has(report.episode))
+
     onEvent?.({
       type: 'phase',
       phase: 'call',
-      message: `汇总 ${briefs.length} 集的小结（不再发图）`,
+      message: missingEpisodes.length > 0
+        ? `汇总 ${briefs.length} 集的小结（缺 ${missingEpisodes.map((episode) => `E${episode}`).join('/')}，不再发图）`
+        : `汇总 ${briefs.length} 集的小结（不再发图）`,
       sheets: 0,
       episodes: briefs.map((brief) => brief.episode),
     })
@@ -871,7 +949,9 @@ export function createReviewGenerator(opts: ReviewGeneratorOptions): ReviewGener
       },
       // 盲评时不把用户写的评价交给汇总（那是用户最主观的判断）
       userReview: blind ? undefined : userContext.review,
-      episodes: selected.map((report) => report.episode),
+      // 时间轴白名单只给**实收**的集：缺的多半没有小结，给了它就会编那些集的时间码
+      episodes: receivedReports.map((report) => report.episode),
+      missingEpisodes,
       dimensions,
       ...(userContext.dimensionHints ? { dimensionHints: userContext.dimensionHints } : {}),
       blind,
@@ -905,8 +985,8 @@ export function createReviewGenerator(opts: ReviewGeneratorOptions): ReviewGener
     }
     const record = parsed as Record<string, unknown>
 
-    const scores = normalizeScores(record.scores, selected, dimensions)
-    const timeline = normalizeTimeline(record.timeline, selected)
+    const scores = normalizeScores(record.scores, receivedReports, dimensions)
+    const timeline = normalizeTimeline(record.timeline, receivedReports)
     const citations = normalizeCitations(record.citations, collected.available)
     const rawMarkdown = str(record.markdown)
     if (!rawMarkdown) throw new Error('汇总返回了 JSON 但没有影评正文')
@@ -915,7 +995,13 @@ export function createReviewGenerator(opts: ReviewGeneratorOptions): ReviewGener
     if (failures.length > 0) {
       caveats.push(`分集收集有 ${failures.length} 集失败：${failures.join('；')}`)
     }
-    caveats.push(`本篇由 ${briefs.length} 集分集小结汇总生成（共 ${selected.length + 1} 次模型调用）`)
+    if (missingEpisodes.length > 0) {
+      caveats.push(
+        `缺 ${missingEpisodes.map((episode) => `E${episode}`).join('/')} 的分集小结：` +
+        '涉及这些集的时间码与跨集因果未纳入，正文里的相关判断是在缺口上做的',
+      )
+    }
+    caveats.push(`本篇由 ${briefs.length} 集分集小结汇总生成（${briefs.length} 次子任务 + 1 次汇总）`)
 
     const review: AiReview = {
       schema: 1,

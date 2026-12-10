@@ -9,6 +9,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   buildEpisodeBriefPrompt,
+  buildSeasonOverview,
   buildSeriesSummaryPrompt,
   formatMusicEvidence,
   parseEpisodeBrief,
@@ -97,6 +98,38 @@ describe('buildEpisodeBriefPrompt', () => {
     expect(prompt).toContain('剧情 / 作画 / 音声')
     // 子任务不该被要求写整篇正文
     expect(prompt).not.toContain('"markdown"')
+    // 没传速览时不该凭空出现那一节
+    expect(prompt).not.toContain('【整季速览')
+  })
+
+  it('给了整季速览就插进去，且强调它是测量不是剧情', () => {
+    const overview = buildSeasonOverview([
+      { episode: 1, duration: 1440, shots: 620, cuts: 480, sheets: 18 },
+      { episode: 2, duration: 1440, shots: 500, cuts: 300, sheets: 18 },
+    ])
+    const { system, prompt } = buildEpisodeBriefPrompt({
+      title: '测试番',
+      episode: 2,
+      duration: 1440,
+      shots: 500,
+      cuts: 300,
+      sheetCount: 12,
+      shotLines: [],
+      dialogueLines: [],
+      danmakuLines: [],
+      seasonOverview: overview,
+      userScores: '（盲评：未提供用户评分）',
+      dimensions: ['剧情'],
+    })
+
+    expect(prompt).toContain('【整季速览')
+    // 子任务能看到别的集的规模 —— 这是并行下唯一的跨集视野
+    expect(prompt).toContain('E1：')
+    expect(prompt).toContain('E2：')
+    // 边界必须写给模型看，否则它会把"切点多"读成"剧情激烈"
+    expect(prompt).toContain('不含任何剧情信息')
+    expect(system).toContain('整季速览')
+    expect(system).toContain('不能')
   })
 })
 
@@ -177,5 +210,72 @@ describe('buildSeriesSummaryPrompt', () => {
     expect(prompt).toContain('剧情 / 作画 / 音声')
     // 汇总这一步不该要求引用分镜（没有图）
     expect(prompt).not.toContain('{{sheet:')
+  })
+
+  it('有缺集时显式写【覆盖缺口】，并禁止把缺口当成"这一集没发生什么"', () => {
+    const { system, prompt } = buildSeriesSummaryPrompt({
+      title: '测试番',
+      episodeRange: 'E1–E3（3 集）',
+      briefs: [
+        { episode: 1, points: ['[00:12] 切镜'], scores: [], quotes: [], caveats: [] },
+        { episode: 3, points: ['[00:30] 收尾'], scores: [], quotes: [], caveats: [] },
+      ],
+      userScores: '剧情 8',
+      stats: { episodes: 3, shots: 1000, sheets: 24 },
+      episodes: [1, 3],
+      missingEpisodes: [2],
+      dimensions: ['剧情'],
+    })
+
+    expect(prompt).toContain('【覆盖缺口】')
+    expect(prompt).toContain('应有 3 集')
+    expect(prompt).toContain('只收到 2 集')
+    expect(prompt).toContain('E2')
+    // 两条纪律必须和缺口段一起出现，否则模型只会"补一句 caveat"然后照旧连因果
+    expect(prompt).toContain('不要直接接起来')
+    expect(system).toContain('本次素材有缺口')
+    expect(system).toContain('inferred')
+  })
+
+  it('没有缺口时不出现缺口段（不能每次都吓唬模型）', () => {
+    const { system, prompt } = buildSeriesSummaryPrompt({
+      title: '测试番',
+      episodeRange: 'E1（1 集）',
+      briefs: [{ episode: 1, points: ['[00:12] 切镜'], scores: [], quotes: [], caveats: [] }],
+      userScores: '剧情 8',
+      stats: { episodes: 1, shots: 500, sheets: 12 },
+      episodes: [1],
+      dimensions: ['剧情'],
+    })
+    expect(prompt).not.toContain('【覆盖缺口】')
+    expect(system).not.toContain('本次素材有缺口')
+  })
+})
+
+describe('buildSeasonOverview', () => {
+  it('按集号排序，只给测量值，并写死"不含剧情"', () => {
+    const text = buildSeasonOverview([
+      { episode: 2, duration: 1440, shots: 500, cuts: 300, sheets: 18 },
+      { episode: 1, duration: 1440, shots: 620, cuts: 480, transcriptChars: 4000, danmaku: 3200, sheets: 18 },
+    ])
+
+    // 输入乱序也要按集号排：子任务和汇总都靠它读"我在哪一集"
+    expect(text.indexOf('E1：')).toBeLessThan(text.indexOf('E2：'))
+    expect(text).toContain('台词 4000 字')
+    expect(text).toContain('弹幕 3200 条')
+    // 480 个切点 / 24 分钟 = 20.0 次/分（密度比裸次数有用）
+    expect(text).toContain('约 20.0 次/分')
+    expect(text).toContain('不含任何剧情信息')
+  })
+
+  it('没有台词/弹幕的集不写那几个字段，时长为 0 时不算密度（不除零）', () => {
+    const text = buildSeasonOverview([{ episode: 1, duration: 0, shots: 10, cuts: 5, sheets: 1 }])
+    expect(text).not.toContain('台词')
+    expect(text).not.toContain('弹幕')
+    expect(text).not.toContain('次/分')
+  })
+
+  it('空列表返回空串（调用方据此不插那段）', () => {
+    expect(buildSeasonOverview([])).toBe('')
   })
 })

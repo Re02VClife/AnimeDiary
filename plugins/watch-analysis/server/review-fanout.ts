@@ -163,6 +163,58 @@ const STEM_LABELS: Record<string, string> = {
   piano: '钢琴',
 }
 
+/**
+ * 整季速览的一行：这一集的**客观规模**，不含任何剧情判断。
+ *
+ * 刻意不依赖 `WatchReport` 类型（这个文件保持零 import），调用方自己映射。
+ */
+export interface SeasonOverviewRow {
+  episode: number
+  /** 片长（秒） */
+  duration: number
+  shots: number
+  cuts: number
+  /** 台词字符总数（没有台词/没做 ASR 就不传） */
+  transcriptChars?: number
+  /** 有效弹幕条数 */
+  danmaku?: number
+  /** 分镜图张数 */
+  sheets: number
+}
+
+/**
+ * 整季速览：给每个单集子任务的"我在季内的位置"。
+ *
+ * 为什么需要它：子任务是盲的 —— 它只知道自己在第几集，不知道别的集什么规模。
+ * 但**不能给它前面几集的 AI 小结**：那要等前序子任务完成，等于把并行又变回串行，
+ * 而且前序小结本身是"推测"，跨集引用会叠加错误。
+ *
+ * 所以给的是一组**测量值**（时长/镜头/切点密度/台词量/弹幕量），子任务能据此判断
+ * "我这一集是打戏集还是文戏集、在全季里偏快还是偏慢"，而这些数字不需要任何前置调用。
+ *
+ * 提示词里必须写死"这不是剧情" —— 否则模型会把"E4 切点最多"写成"E4 信息量最大"。
+ */
+export function buildSeasonOverview(rows: SeasonOverviewRow[]): string {
+  if (rows.length === 0) return ''
+  const lines = [...rows]
+    .sort((a, b) => a.episode - b.episode)
+    .map((row) => {
+      const bits = [`时长 ${clock(row.duration)}`, `镜头 ${row.shots}`, `切点 ${row.cuts} 次`]
+      // 切点密度比裸次数有用：24 分钟 480 次和 12 分钟 480 次是两种节奏
+      if (row.duration > 0) bits.push(`约 ${(row.cuts / (row.duration / 60)).toFixed(1)} 次/分`)
+      if (typeof row.transcriptChars === 'number' && row.transcriptChars > 0) bits.push(`台词 ${row.transcriptChars} 字`)
+      if (typeof row.danmaku === 'number' && row.danmaku > 0) bits.push(`弹幕 ${row.danmaku} 条`)
+      bits.push(`分镜 ${row.sheets} 张`)
+      return `  E${row.episode}：${bits.join(' / ')}`
+    })
+  return [
+    '【整季速览（客观测量，不是剧情）】',
+    ...lines,
+    '这些数字只说明每集的规模与剪辑密度，**不含任何剧情信息**。',
+    '可以据此判断本集在全季里偏快/偏慢、是不是打戏集，但不要从数字编造事件。',
+  ].join('\n')
+}
+
 export interface BriefPromptInput {
   title: string
   episode: number
@@ -178,6 +230,13 @@ export interface BriefPromptInput {
   danmakuLines: string[]
   /** 配乐证据行（`formatMusicEvidence` 的产物；没有就不传） */
   musicLines?: string[]
+  /**
+   * 整季速览（`buildSeasonOverview` 的产物）。
+   *
+   * 只含测量值、不含剧情 —— 这是它能进单集子任务的前提：它不依赖任何前置调用，
+   * 所以并行跑的时候每一集拿到的都是同一份完整速览。
+   */
+  seasonOverview?: string
   userScores: string
   /**
    * 维度定义（模板里每个维度的 description）。
@@ -215,6 +274,8 @@ const BRIEF_SYSTEM = [
   '5. 不要写完整影评正文 —— 汇总那一步会写。你只提供素材。',
   '6. **你收到的是静帧，没有声音**；但片源可能有音轨。音频维度只能写「听不到，无法判断」，',
   '   **不要断言「全片无音频轨」** —— 素材里会注明片源到底有没有音轨。',
+  '7. 如果给了【整季速览】，那是各集的**测量值**（时长/镜头/切点密度/台词量），不含剧情。',
+  '   可以用来判断本集的节奏在全季里的位置（"这一集明显更碎"），**不能**从数字推断发生了什么。',
   '',
   '输出必须是 JSON，不要任何解释文字。',
 ].join('\n')
@@ -234,6 +295,8 @@ export function buildEpisodeBriefPrompt(input: BriefPromptInput): { system: stri
     `【作品】${input.title}`,
     `【这一集】E${input.episode}（时长 ${clock(input.duration)}，${input.shots} 个镜头，${input.cuts} 个切点，分镜图 ${input.sheetCount} 张${audioNote}）`,
     '',
+    // 整季速览放在这里：先给"我在季内的位置"，再看用户锚点和本集素材
+    ...(input.seasonOverview ? [input.seasonOverview, ''] : []),
     '【用户自己的维度评分 —— 你的锚点】',
     input.userScores,
     '',
@@ -349,6 +412,14 @@ export interface SeriesSummaryInput {
   userReview?: string
   /** 集号列表，用于告诉模型时间轴只能引用这些集 */
   episodes: number[]
+  /**
+   * 这一批里**没有拿到小结**的集号（子任务失败 / 解析失败 / 重试后仍为半截 JSON）。
+   *
+   * 为什么必须显式传：并行跑的时候失败面会同时出现好几集，而汇总的 prompt 里
+   * 只有"收到的那几份" —— 模型**不知道**少了几集。不告诉它，它会把缺掉的集
+   * 当成"没发生什么"，把缺口两侧的因果直接接起来，写出一个没有 E3/E5 的"骨架"。
+   */
+  missingEpisodes?: number[]
   /** 用户模板的维度（汇总时只许用这几个） */
   dimensions: string[]
   /** 维度定义（模板 description），让模型知道「电波 / 沉浸」具体指什么 */
@@ -363,7 +434,7 @@ export interface SeriesSummaryInput {
   blind?: boolean
 }
 
-function buildSummarySystem(blind: boolean): string {
+function buildSummarySystem(blind: boolean, hasGaps = false): string {
   return [
     '你是一位资深的动画评论者，正在为个人番剧记录应用写一篇**整季**影评。',
     '',
@@ -385,6 +456,13 @@ function buildSummarySystem(blind: boolean): string {
     '8. **「电波」是看完之后的第一印象总分**，不是其它维度的平均；正文结尾写一句第一印象，电波 reason 引用它。',
     '9. 【配乐证据】是**本地测量**，不是听感：「音声」评声音设计（响度层次/静音用法/节奏密度），',
     '   不要评旋律、编曲、声优演技；这类判断给分并标 inferred。只有连测量都没有时才允许 null。',
+    ...(hasGaps
+      ? [
+          '10. **本次素材有缺口**：prompt 的【覆盖缺口】列出了没有分集小结的集。',
+          '    缺口两侧的因果**不要直接接起来**；跨过缺口的"支点/结构"判断必须标 inferred，',
+          '    并在 caveats 里点明缺了哪几集。不要把"没有小结"理解成"这一集没发生什么"。',
+        ]
+      : []),
     '',
     '输出必须是 JSON，不要任何解释文字。',
   ].join('\n')
@@ -392,6 +470,10 @@ function buildSummarySystem(blind: boolean): string {
 
 /** 汇总 prompt：输入只有文字小结，没有图 —— 这正是"避免上下文爆满"的关键。 */
 export function buildSeriesSummaryPrompt(input: SeriesSummaryInput): { system: string; prompt: string } {
+  // 缺口要先归一化：重复/非法集号会让提示词自相矛盾（"缺 E3、E3"）
+  const missing = [...new Set(
+    (input.missingEpisodes ?? []).filter((ep) => Number.isInteger(ep) && ep > 0),
+  )].sort((a, b) => a - b)
   const briefLines: string[] = []
   for (const brief of input.briefs) {
     const lines: string[] = [`E${brief.episode}：`]
@@ -408,6 +490,14 @@ export function buildSeriesSummaryPrompt(input: SeriesSummaryInput): { system: s
     `【作品】${input.title}`,
     `【范围】${input.episodeRange}（共 ${input.stats.episodes} 集，${input.stats.shots} 个镜头，${input.stats.sheets} 张分镜）`,
     '',
+    ...(missing.length > 0
+      ? [
+          `【覆盖缺口】本批应有 ${input.stats.episodes} 集，实际只收到 ${input.briefs.length} 集的小结；`
+          + `${missing.map((ep) => `E${ep}`).join('、')} 没有任何素材。`,
+          '- 不要把「没有小结」当成「这一集没发生什么」；缺口两侧的因果**不要直接接起来**。',
+          '- 跨过缺口的支点/结构判断，confidence 用 "inferred"，并在 caveats 里写明缺了哪几集。',
+        ]
+      : []),
     '【用户自己的判断 —— 你的锚点】',
     `维度评分：${input.userScores}`,
     input.userReview ? `用户写的评价：\n"""\n${input.userReview.slice(0, 1500)}\n"""` : '',
@@ -441,5 +531,5 @@ export function buildSeriesSummaryPrompt(input: SeriesSummaryInput): { system: s
     '没把握的维度给 `"value": null` + `"confidence": "none"` 并写明缺什么 —— **不要用 5.0 充数**。',
   ].filter((line) => line !== '').join('\n')
 
-  return { system: buildSummarySystem(input.blind !== false), prompt }
+  return { system: buildSummarySystem(input.blind !== false, missing.length > 0), prompt }
 }
